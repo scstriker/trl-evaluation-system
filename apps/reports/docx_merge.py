@@ -23,45 +23,176 @@ SYSTEM_CHAPTER_MARKERS = (
     "7 附录",
 )
 
+# 与 overview_fill 生成企业模板时的附录标题文案保持一致
+ENTERPRISE_APPENDIX_A_HEADING = "附录A  WBST表格"
+ENTERPRISE_APPENDIX_B_HEADING = "附录B  评价支撑信息清单"
+ENTERPRISE_CHAPTER_3_HEADING = "3 评价对象研发信息"
+
+APPENDIX_A_ANCHOR_RE = re.compile(r"^附录A\s+WBST", re.IGNORECASE)
+CHAPTER_FOUR_PLUS_RE = re.compile(r"^([4-9])\s+\S")
+NUMBERED_APPENDIX_CHAPTER_RE = re.compile(r"^[0-9]+\s+附录")
+
+
+class PackageDocxValidationError(ValueError):
+    """企业材料含系统正文章节时抛出，携带段落诊断信息。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        paragraph_index: int,
+        style_name: str | None,
+        outline_level: int | None,
+        matched_rule: str,
+        text_preview: str,
+    ):
+        super().__init__(message)
+        self.paragraph_index = paragraph_index
+        self.style_name = style_name
+        self.outline_level = outline_level
+        self.matched_rule = matched_rule
+        self.text_preview = text_preview
+
+
+def _normalize_paragraph_text(text: str) -> str:
+    text = text.replace("\x07", "").replace("\r", "\n")
+    text = text.strip()
+    return re.sub(r"[ \t\u00a0]+", " ", text)
+
 
 def _paragraph_text(element, parent):
     if element.tag != qn("w:p"):
         return ""
-    return "".join(run.text for run in Paragraph(element, parent).runs).strip()
+    return _normalize_paragraph_text("".join(run.text for run in Paragraph(element, parent).runs))
 
 
-def _is_system_chapter_heading(text: str) -> bool:
+def _is_toc_style(style_name: str) -> bool:
+    if not style_name:
+        return False
+    lower = style_name.lower()
+    return lower.startswith("toc") or lower.startswith("目录")
+
+
+def _paragraph_ooxml_meta(paragraph: Paragraph, *, body_index: int, paragraph_index: int) -> dict:
+    style_name = paragraph.style.name if paragraph.style else ""
+    outline_level = None
+    p_pr = paragraph._p.pPr
+    if p_pr is not None:
+        ol = p_pr.find(qn("w:outlineLvl"))
+        if ol is not None:
+            val = ol.get(qn("w:val"))
+            if val is not None:
+                try:
+                    outline_level = int(val)
+                except ValueError:
+                    outline_level = None
+    text = _normalize_paragraph_text(paragraph.text)
+    return {
+        "body_index": body_index,
+        "paragraph_index": paragraph_index,
+        "text": text,
+        "style_name": style_name,
+        "outline_level": outline_level,
+        "is_toc_style": _is_toc_style(style_name),
+    }
+
+
+def _iter_body_paragraph_metas(doc):
+    paragraph_index = 0
+    for body_index, child in enumerate(doc.element.body):
+        if child.tag != qn("w:p"):
+            continue
+        yield _paragraph_ooxml_meta(Paragraph(child, doc), body_index=body_index, paragraph_index=paragraph_index)
+        paragraph_index += 1
+
+
+def _is_structural_h1(text: str, meta: dict) -> bool:
+    if meta.get("is_toc_style"):
+        return False
+    style_name = meta.get("style_name") or ""
+    if style_name == "Heading 1":
+        return True
+    if style_name.startswith("标题") and "1" in style_name:
+        return True
+    if meta.get("outline_level") == 0:
+        return True
+    return False
+
+
+def _is_enterprise_appendix_anchor(text: str) -> bool:
+    if not text:
+        return False
+    norm = _normalize_paragraph_text(text)
+    if APPENDIX_A_ANCHOR_RE.match(norm):
+        return True
+    if re.match(r"^附录B\s+", norm, re.IGNORECASE):
+        return True
+    return False
+
+
+def _matches_appendix_a_split_anchor(text: str) -> bool:
+    return bool(APPENDIX_A_ANCHOR_RE.match(_normalize_paragraph_text(text)))
+
+
+def _is_chapter_three_heading(meta: dict) -> bool:
+    text = meta["text"]
+    if text != ENTERPRISE_CHAPTER_3_HEADING and not text.startswith(ENTERPRISE_CHAPTER_3_HEADING):
+        return False
+    return _is_structural_h1(text, meta)
+
+
+def _matched_forbidden_rule(meta: dict) -> str | None:
+    text = meta["text"]
+    if not text or meta["is_toc_style"]:
+        return None
+    if _is_enterprise_appendix_anchor(text):
+        return None
+    if not _is_structural_h1(text, meta):
+        return None
+    if NUMBERED_APPENDIX_CHAPTER_RE.match(text):
+        return "numbered_appendix_heading"
+    chapter = CHAPTER_FOUR_PLUS_RE.match(text)
+    if chapter:
+        return f"structural_h1:{chapter.group(1)}"
     for marker in SYSTEM_CHAPTER_MARKERS:
-        if text == marker or text.startswith(marker):
-            return True
-    if re.match(r"^[4-9]\s+附录", text):
-        return True
-    return False
+        if text == marker:
+            return f"marker:{marker}"
+        if text.startswith(marker) and len(text) <= len(marker) + 24:
+            return f"marker_prefix:{marker}"
+    return None
 
 
-def _is_allowed_enterprise_appendix_heading(text: str) -> bool:
-    if text.startswith("附录"):
-        return True
-    if re.match(r"^[0-9]+\s+附录", text):
-        return True
-    return False
+def _validation_user_message(meta: dict, matched_rule: str) -> str:
+    idx = meta["paragraph_index"] + 1
+    style = meta["style_name"] or "（无样式）"
+    outline = meta["outline_level"]
+    outline_part = f"，大纲级别：{outline}" if outline is not None else ""
+    preview = meta["text"][:80]
+    return (
+        f"企业报告材料第 {idx} 段（样式：{style}{outline_part}）被判定为系统正文章节「{preview}」"
+        f"（依据：{matched_rule}）。请仅填写第 1～3 章与附录 A/B。"
+    )
 
 
 def validate_package_docx(path_or_bytes):
-    """企业报告材料不得包含系统生成的正文章节（第 4 章起），附录标题允许。"""
+    """企业报告材料不得包含系统生成的正文章节（第 4 章起）；按 OOXML 结构判定，附录 A/B 锚点允许。"""
     if isinstance(path_or_bytes, (bytes, bytearray)):
         doc = Document(BytesIO(path_or_bytes))
     else:
         doc = Document(str(path_or_bytes))
-    for paragraph in doc.paragraphs:
-        text = paragraph.text.strip()
-        if not text or _is_allowed_enterprise_appendix_heading(text):
+    for meta in _iter_body_paragraph_metas(doc):
+        matched = _matched_forbidden_rule(meta)
+        if matched is None:
             continue
-        for marker in SYSTEM_CHAPTER_MARKERS:
-            if marker == "7 附录":
-                continue
-            if text == marker or text.startswith(marker):
-                raise ValueError(f"企业报告材料中不应包含「{text}」，请仅填写第 1～3 章与附录。")
+        message = _validation_user_message(meta, matched)
+        raise PackageDocxValidationError(
+            message,
+            paragraph_index=meta["paragraph_index"],
+            style_name=meta["style_name"],
+            outline_level=meta["outline_level"],
+            matched_rule=matched,
+            text_preview=meta["text"][:80],
+        )
     return True
 
 
@@ -70,28 +201,32 @@ def validate_overview_docx(path_or_bytes):
     return validate_package_docx(path_or_bytes)
 
 
-def _is_appendix_split_heading(text: str) -> bool:
-    text = text.strip()
-    if not text:
+def _is_appendix_split_heading(text: str, *, after_chapter_3: bool, style_name: str = "") -> bool:
+    """是否在正文与附录之间拆分；须在第 3 章之后且命中附录 A 锚点。"""
+    if not after_chapter_3:
         return False
-    if text.startswith("附录A"):
-        return True
-    if text.startswith("附录A  WBST") or text == "附录A  WBST":
-        return True
-    if re.match(r"^[0-9]+\s+附录", text):
-        return True
-    if text == "附录" or text.startswith("附录"):
-        return True
-    return False
+    if not _matches_appendix_a_split_anchor(text):
+        return False
+    return True
+
+
+def _find_appendix_split_index(source_doc) -> int | None:
+    saw_chapter_3 = False
+    for meta in _iter_body_paragraph_metas(source_doc):
+        text = meta["text"]
+        if not text:
+            continue
+        if text.startswith("请填写") or text.startswith("【填写说明】"):
+            continue
+        if _is_chapter_three_heading(meta):
+            saw_chapter_3 = True
+        if _is_appendix_split_heading(text, after_chapter_3=saw_chapter_3, style_name=meta["style_name"]):
+            return meta["body_index"]
+    return None
 
 
 def _find_appendix_body_index(source_doc) -> int | None:
-    for idx, child in enumerate(source_doc.element.body):
-        if child.tag != qn("w:p"):
-            continue
-        if _is_appendix_split_heading(_paragraph_text(child, source_doc)):
-            return idx
-    return None
+    return _find_appendix_split_index(source_doc)
 
 
 def _subset_docx_bytes(source_bytes: bytes, keep_start: int, keep_end: int | None = None) -> bytes:
@@ -164,10 +299,8 @@ def _split_package_com(payload: bytes, split_start: int) -> tuple[bytes, bytes]:
 def split_package_docx(path_or_bytes) -> tuple[bytes, bytes | None]:
     """Split enterprise package into (chapters_1_3, appendices_or_None).
 
-    Split at first paragraph whose text starts with '附录A' or matches '附录A  WBST' or
-    '^[0-9]+\\s+附录' or equals/startswith '附录'. Prefer COM-based split on win32 for
-    fidelity; python-docx fallback by cloning body elements into two Documents.
-    If no appendix marker, return (full_bytes, None).
+    Split at the first appendix-A anchor (``附录A … WBST``) after chapter 3. Prefer COM on
+    win32; python-docx fallback by body element index. If no anchor, return (full_bytes, None).
     """
     if isinstance(path_or_bytes, (bytes, bytearray)):
         payload = bytes(path_or_bytes)
@@ -194,9 +327,24 @@ def split_package_docx(path_or_bytes) -> tuple[bytes, bytes | None]:
                     doc = word.Documents.Open(str(full), ReadOnly=False, AddToRecentFiles=False, Visible=False)
                     try:
                         split_start = None
+                        saw_chapter_3 = False
                         for para in doc.Paragraphs:
-                            text = para.Range.Text.strip().rstrip("\x07")
-                            if _is_appendix_split_heading(text):
+                            text = _normalize_paragraph_text(para.Range.Text)
+                            style_name = ""
+                            try:
+                                style_name = str(para.Style.NameLocal or para.Style.Name or "")
+                            except Exception:  # noqa: BLE001
+                                style_name = ""
+                            if text.startswith("请填写") or text.startswith("【填写说明】"):
+                                continue
+                            if text == ENTERPRISE_CHAPTER_3_HEADING or text.startswith(
+                                ENTERPRISE_CHAPTER_3_HEADING
+                            ):
+                                if style_name == "Heading 1" or style_name.startswith("标题"):
+                                    saw_chapter_3 = True
+                            if _is_appendix_split_heading(
+                                text, after_chapter_3=saw_chapter_3, style_name=style_name
+                            ):
                                 split_start = para.Range.Start
                                 break
                     finally:

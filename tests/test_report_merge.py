@@ -78,8 +78,13 @@ def test_appendix_chapter_matches_report_depth(enterprise, admin_user):
 
 
 def test_overview_upload_rejects_system_chapter():
-    bad = minimal_docx("1 概况", "4 评价准则")
-    with pytest.raises(ValueError, match="不应包含"):
+    doc = Document()
+    doc.add_paragraph("1 概况", style="Heading 1")
+    doc.add_paragraph("4 评价准则", style="Heading 1")
+    buf = BytesIO()
+    doc.save(buf)
+    bad = buf.getvalue()
+    with pytest.raises(docx_merge.PackageDocxValidationError, match="第 2 段"):
         docx_merge.validate_overview_docx(bad)
 
 
