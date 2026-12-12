@@ -12,18 +12,23 @@ from apps.reviews.deadlines import check_deadlines
 logger = logging.getLogger(__name__)
 
 
+def pending_mail():
+    # 缺少邮箱的通知保持待发，补录后再投递。
+    return Notification.objects.filter(email_pending=True).exclude(recipient__email="")
+
+
 @transaction.atomic
 def deliver(notification_id):
     notice = (
-        Notification.objects.select_for_update(skip_locked=True, of=("self",))
+        pending_mail().select_for_update(skip_locked=True, of=("self",))
         .select_related("recipient")
-        .filter(pk=notification_id, email_pending=True)
+        .filter(pk=notification_id)
         .first()
     )
     if not notice:
         return
     recipient = notice.recipient
-    if recipient.is_active and recipient.email:
+    if recipient.is_active:
         url = settings.PUBLIC_ORIGIN + (notice.link or "/inbox/")
         subject = " ".join(notice.title.splitlines())
         sent = send_mail(subject, f"{notice.body}\n\n{url}", settings.DEFAULT_FROM_EMAIL, [recipient.email])
@@ -34,7 +39,7 @@ def deliver(notification_id):
 
 
 def send_pending():
-    pending = Notification.objects.filter(email_pending=True).order_by("pk").values_list("pk", flat=True)
+    pending = pending_mail().order_by("pk").values_list("pk", flat=True)
     for notification_id in pending.iterator(chunk_size=50):
         try:
             deliver(notification_id)
