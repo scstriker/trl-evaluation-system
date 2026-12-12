@@ -1,0 +1,10 @@
+*
+!apps/
+!config/
+!data/
+!static/
+!templates/
+!manage.py
+!pyproject.toml
+**/__pycache__
+**/*.pyc
