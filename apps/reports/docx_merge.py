@@ -8,10 +8,12 @@ import tempfile
 from io import BytesIO
 from pathlib import Path
 
+from django.core.exceptions import ValidationError
 from docx import Document
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.parts.image import ImagePart
 from docx.text.paragraph import Paragraph
 
 logger = logging.getLogger(__name__)
@@ -416,45 +418,24 @@ def trim_template_front_matter(document):
         body.remove(child)
 
 
-_REL_ID_ATTRS = (qn("r:embed"), qn("r:id"))
+_REL_ID_ATTRS = (qn("r:embed"), qn("r:id"), qn("r:link"))
 
 
-def _collect_embed_ids(element, ids):
-    for attr in _REL_ID_ATTRS:
-        value = element.get(attr)
-        if value:
-            ids.add(value)
-    for child in element:
-        _collect_embed_ids(child, ids)
+def _copy_relationship(target, source, r_id):
+    rel = source.rels.get(r_id)
+    if rel is None:
+        raise ValidationError(f"企业报告材料缺少文档关系 {r_id}，请检查插图和链接后重新上传。")
+    if rel.is_external:
+        return target.relate_to(rel.target_ref, rel.reltype, is_external=True)
 
-
-def _remap_embed_ids(element, id_map):
-    for attr in _REL_ID_ATTRS:
-        old = element.get(attr)
-        if old and old in id_map:
-            element.set(attr, id_map[old])
-    for child in element:
-        _remap_embed_ids(child, id_map)
-
-
-def _part_rel_map(target_doc, source_doc, needed_ids):
-    """将 source 中被引用的部件关系复制到 target，避免 rId 与目标壳层错配。"""
-    mapping = {}
-    for r_id in needed_ids:
-        rel = source_doc.part.rels.get(r_id)
-        if rel is None:
-            continue
-        try:
-            if rel.is_external:
-                mapping[r_id] = target_doc.part.relate_to(rel.target_ref, rel.reltype, is_external=True)
-            elif rel.reltype == RT.IMAGE:
-                image = target_doc.part.package.get_or_add_image_part(BytesIO(rel.target_part.blob))
-                mapping[r_id] = target_doc.part.relate_to(image, RT.IMAGE)
-            else:
-                mapping[r_id] = target_doc.part.relate_to(rel.target_part, rel.reltype)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("复制 Word 关系 %s 失败：%s", r_id, exc)
-    return mapping
+    part = rel.target_part
+    if rel.reltype == RT.IMAGE:
+        # Word 的 SVG 等图片可能无法由 python-docx 解码，直接复制原始部件。
+        package = target.package
+        name = package.next_partname("/word/media/image%d." + part.partname.ext)
+        part = ImagePart(name, part.content_type, part.blob)
+        package.image_parts.append(part)
+    return target.relate_to(part, rel.reltype)
 
 
 def _trailing_sect_pr(source_doc):
@@ -499,6 +480,8 @@ def _append_body_elements(
             insert_at += 1
     started = skip_before_heading is None
     to_insert = []
+    # 同一份源文件中的多个段落可重复引用同一张图。
+    relationships = {}
     for child in list(source_doc.element.body):
         if child.tag == qn("w:sectPr"):
             continue
@@ -515,9 +498,13 @@ def _append_body_elements(
             for tag in ("w:headerReference", "w:footerReference"):
                 for reference in section.findall(qn(tag)):
                     section.remove(reference)
-        needed = set()
-        _collect_embed_ids(clone, needed)
-        _remap_embed_ids(clone, _part_rel_map(target_doc, source_doc, needed))
+        for node in clone.iter():
+            for attr in _REL_ID_ATTRS:
+                r_id = node.get(attr)
+                if r_id:
+                    if r_id not in relationships:
+                        relationships[r_id] = _copy_relationship(target_doc.part, source_doc.part, r_id)
+                    node.set(attr, relationships[r_id])
         if sect is not None:
             for section in clone.iter(qn("w:sectPr")):
                 for tag in ("w:footerReference", "w:headerReference"):
