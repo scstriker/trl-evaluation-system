@@ -1,23 +1,39 @@
 {% extends "base.html" %}
-{% load ui %}
+{% load static %}
 {% block title %}评价报告{% endblock %}
-{% block header_title %}评价报告{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/report-delivery.css' %}">{% endblock %}
 
 {% block content %}
-<div class="page page-wide">
+<div class="page page-wide report-delivery report-list">
   <div class="page-head">
-    <div>
-      <h1>评价报告</h1>
-      <div class="sub">
-        {% if is_admin %}全部已出具的评价报告版本，以及已审核通过、等待出具报告的评价。报告支持技术就绪度、制造成熟度和两者综合三种类型。
-        {% else %}评价机构出具的评价报告可在此下载。报告支持技术就绪度、制造成熟度和两者综合三种类型。{% endif %}
-      </div>
+    <h1>评价报告</h1>
+  </div>
+
+  {% if pending_requests %}
+  <div class="card review-panel">
+    <div class="card-head"><h2>{% if is_admin %}待审核的导出申请{% else %}导出申请审核中{% endif %}</h2></div>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>技术项目</th>{% if is_admin %}<th>委托单位</th>{% endif %}<th>报告类型</th><th class="nowrap">申请时间</th><th class="nowrap">操作</th></tr></thead>
+        <tbody>
+          {% for r in pending_requests %}
+          <tr>
+            <td><strong>{{ r.project.name }}</strong></td>
+            {% if is_admin %}<td>{{ r.project.applicant }}</td>{% endif %}
+            <td class="nowrap">{{ r.get_report_type_display }}</td>
+            <td class="nowrap" data-label="申请时间">{{ r.requested_at|date:"Y-m-d H:i" }}</td>
+            <td class="nowrap"><a class="btn primary sm" href="{% url 'reports:report_preview' r.project.id %}?type={{ r.report_type }}&amp;draft=1">{% if is_admin %}去审核{% else %}查看申请{% endif %}</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
   </div>
+  {% endif %}
 
   {% if waiting %}
   <div class="card" style="margin-bottom:24px">
-    <div class="card-head"><h2>{% if is_admin %}待出具报告{% else %}已通过审核，等待出具报告{% endif %}</h2><span class="tag {% if is_admin %}warning{% else %}info{% endif %}">{{ waiting|length }} 个</span></div>
+    <div class="card-head"><h2>{% if is_admin %}待出具报告{% else %}待准备报告{% endif %}</h2></div>
     <div class="table-wrap">
       <table class="data">
         <thead><tr><th>技术项目</th>{% if is_admin %}<th>委托单位</th>{% endif %}<th>评价类别</th><th class="num">目标等级</th><th class="nowrap">操作</th></tr></thead>
@@ -27,8 +43,8 @@
             <td><strong>{{ a.project.name }}</strong></td>
             {% if is_admin %}<td>{{ a.project.applicant }}</td>{% endif %}
             <td>{{ a.sys.name }}评价</td>
-            <td class="num"><span class="tag brand">{{ a.sys.abbr }} {{ a.target_level }}</span></td>
-            <td class="nowrap"><a class="btn {% if is_admin %}primary{% else %}secondary{% endif %} sm" href="{% url 'reports:report_preview' a.project.id %}">{% if is_admin %}去生成报告{% else %}预览{% endif %}</a></td>
+            <td class="num" data-label="目标等级">{{ a.sys.abbr }} {{ a.target_level }}</td>
+            <td class="nowrap"><a class="btn secondary sm" href="{% url 'reports:report_preview' a.project.id %}?type={{ a.system }}&amp;draft=1">{% if is_admin %}预览报告{% else %}预览并申请导出{% endif %}</a></td>
           </tr>
           {% endfor %}
         </tbody>
@@ -37,8 +53,36 @@
   </div>
   {% endif %}
 
+  {% if not is_admin and my_requests %}
+  <details class="card report-requests">
+    <summary>最近的申请记录（{{ my_requests|length }}）</summary>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>技术项目</th><th>报告类型</th><th class="nowrap">申请时间</th><th>审核结果</th><th class="nowrap">操作</th></tr></thead>
+        <tbody>
+          {% for r in my_requests %}
+          <tr>
+            <td><strong>{{ r.project.name }}</strong></td>
+            <td class="nowrap">{{ r.get_report_type_display }}</td>
+            <td class="nowrap" data-label="申请时间">{{ r.requested_at|date:"Y-m-d H:i" }}</td>
+            <td>
+              {% if r.status == 'approved' %}<span class="tag success">已通过</span> <span class="small muted">{{ r.reviewed_at|date:"Y-m-d H:i" }}</span>
+              {% else %}<span class="tag warning">已驳回</span> <span class="small">{{ r.reject_reason }}</span>{% endif %}
+            </td>
+            <td class="nowrap">
+              {% if r.status == 'approved' and r.report_id %}<a class="btn secondary sm" href="{% url 'reports:download_report' r.report_id %}">下载 Word</a>{% endif %}
+              <a class="btn ghost sm" href="{% url 'reports:report_preview' r.project.id %}?type={{ r.report_type }}">查看</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
+
   <div class="card">
-    <div class="card-head"><h2>已出具的报告</h2><span class="small muted">共 {{ reports|length }} 个版本</span></div>
+    <div class="card-head"><h2>已出具的报告</h2><span class="small muted">共 {{ reports.paginator.count }} 份</span></div>
     {% if reports %}
     <div class="table-wrap">
       <table class="data">
@@ -51,23 +95,30 @@
             <td><a href="{% url 'reports:report_preview' r.project.id %}?type={{ r.report_type }}"><strong>{{ r.project.name }}</strong></a></td>
             {% if is_admin %}<td>{{ r.project.applicant }}</td>{% endif %}
             <td class="nowrap">{{ r.get_report_type_display }}</td>
-            <td class="num"><span class="tag brand">V{{ r.version }}</span></td>
+            <td class="num">V{{ r.version }}</td>
             <td class="mono small">{{ r.report_no }}</td>
-            <td class="num nowrap">{{ r.level_display }}</td>
-            <td class="nowrap">{{ r.generated_at|date:"Y-m-d H:i" }}</td>
+            <td class="num nowrap" data-label="达成等级">{{ r.level_display }}</td>
+            <td class="nowrap" data-label="出具时间">{{ r.generated_at|date:"Y-m-d H:i" }}</td>
             <td class="nowrap">
               <a class="btn secondary sm" href="{% url 'reports:download_report' r.id %}">下载 Word</a>
-              <a class="btn ghost sm" href="{% url 'reports:report_preview' r.project.id %}?type={{ r.report_type }}">预览</a>
+              {% if r.pdf_file %}<a class="btn secondary sm" href="{% url 'reports:download_report_pdf' r.id %}">下载 PDF</a>{% endif %}
+              <a class="btn ghost sm" href="{% url 'reports:report_preview' r.project.id %}?type={{ r.report_type }}">查看版本</a>
             </td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
+    {% if reports.has_other_pages %}
+    <nav class="report-actions report-pages" aria-label="已出具报告分页">
+      {% if reports.has_previous %}<a href="?page={{ reports.previous_page_number }}">上一页</a>{% endif %}
+      <span>{{ reports.number }} / {{ reports.paginator.num_pages }}</span>
+      {% if reports.has_next %}<a href="?page={{ reports.next_page_number }}">下一页</a>{% endif %}
+    </nav>
+    {% endif %}
     {% else %}
     <div class="empty-state">
-      <div class="big">尚未出具评价报告</div>
-      <p>评价的目标等级及以下各级全部审核通过后，由评价机构生成评价报告。</p>
+      {% if pending_requests or waiting %}尚未出具评价报告。{% else %}目标等级及以下各级审核通过后，即可准备报告。{% endif %}
     </div>
     {% endif %}
   </div>

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{{ latest.get_report_type_display }} · {{ project.name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/report-delivery.css' %}">{% endblock %}
+
+{% block content %}
+<div class="page page-wide report-delivery">
+  {% include "reports/_report_header.html" %}
+  {% include "reports/_report_version.html" with version=latest current=True %}
+  <div class="report-row report-next">
+    {% include "reports/_request_status.html" %}
+    <a class="btn secondary" href="?type={{ report_type }}&amp;draft=1">
+      {% if pending_request and is_admin %}审核申请{% elif pending_request %}查看申请内容{% elif last_request.status == 'rejected' %}修改并重新申请{% else %}准备新版本{% endif %}
+    </a>
+  </div>
+
+  {% if history %}
+  <section class="card report-history">
+    <div class="card-head"><h2>历史版本</h2></div>
+    {% for version in history %}
+    {% include "reports/_report_version.html" with current=False %}
+    {% endfor %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

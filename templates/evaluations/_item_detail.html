@@ -1,0 +1,156 @@
+{% load ui %}
+<section class="assessment-entry" id="assessment-entry" aria-labelledby="item-title" tabindex="-1">
+  <a class="item-back" href="?level={{ view_level }}&amp;item={{ item.id }}&amp;list=1#item-list">← 返回第 {{ view_level }} 级清单</a>
+  <h3 id="item-title">{{ item.name }}</h3>
+  {% if item.evidence %}<p class="item-reference"><strong>评价支撑信息参考</strong> {{ item.evidence }}</p>{% endif %}
+
+  {% if item.review_comment and not can_comment %}
+  <div class="alert warning"><strong>评价机构审核意见</strong> {{ item.review_comment }}</div>
+  {% endif %}
+  {% if item.expert_feedback %}
+  <div class="alert warning"><strong>第 {{ expert_panel.round.number }} 轮{% if item_editable %}整改要求{% else %}终审意见{% endif %}</strong> <span class="prewrap">{{ item.expert_feedback.feedback }}</span></div>
+  {% endif %}
+  {% if form_error %}<div id="item-error" role="alert" class="alert danger" tabindex="-1">{{ form_error }}</div>{% endif %}
+
+  {% if item_editable %}
+  <form method="post" action="{% url 'evaluations:item_evaluate' item.id %}" class="form-grid" data-eval-form data-dirty-guard>
+    {% csrf_token %}
+    <fieldset class="item-decisions">
+      <legend>自评结论 *</legend>
+      <div class="choice-grid">
+        <label class="choice-card">
+          <input type="radio" name="result" value="satisfied" {% if values.result == 'satisfied' %}checked{% endif %} required>
+          <span class="t">满足</span>
+        </label>
+        <label class="choice-card">
+          <input type="radio" name="result" value="not_satisfied" {% if values.result == 'not_satisfied' %}checked{% endif %}>
+          <span class="t">不满足</span>
+        </label>
+        <label class="choice-card">
+          <input type="radio" name="result" value="not_applicable" {% if values.result == 'not_applicable' %}checked{% endif %}>
+          <span class="t">不适用</span>
+        </label>
+      </div>
+    </fieldset>
+    <div class="field">
+      <label class="field-label" for="statement-{{ item.id }}">满足情况说明 *</label>
+      <textarea class="input" id="statement-{{ item.id }}" name="statement" rows="4" required aria-describedby="statement-hint">{{ values.statement }}</textarea>
+      <div class="hint" id="statement-hint" data-statement-hint>{% if values.result == 'not_applicable' %}请说明不适用理由。{% elif values.result == 'not_satisfied' %}请说明差距与不满足情况。{% else %}请结合佐证材料说明该条件如何被满足。{% endif %}</div>
+    </div>
+    <div class="field">
+      <label class="field-label" for="support-{{ item.id }}">相关文件（可选，写入报告）</label>
+      <textarea class="input" id="support-{{ item.id }}" name="support_info" rows="2" placeholder="留空时自动引用已上传的佐证文件名">{{ values.support_info }}</textarea>
+    </div>
+    <div class="item-actions">
+      <button class="btn {% if has_next %}secondary{% else %}primary{% endif %}" type="submit" name="action" value="save">保存自评</button>
+      {% if has_next %}<button class="btn primary" type="submit" name="action" value="next">保存并到下一条</button>{% endif %}
+    </div>
+  </form>
+  {% else %}
+  <div class="form-grid">
+    <div class="field">
+      <label class="field-label">自评结论</label>
+      {% if item.result == 'satisfied' %}<span class="tag success">满足</span>
+      {% elif item.result == 'not_satisfied' %}<span class="tag warning">不满足</span>
+      {% elif item.result == 'not_applicable' %}<span class="tag neutral">不适用</span>
+      {% else %}<span class="tag outline">未填写</span>{% endif %}
+      {% if current_state.state == 'passed' %}<span class="small muted">（本级已审核通过，内容冻结）</span>
+      {% elif current_state.state == 'submitted' %}<span class="small muted">（本级已提交，等待审核）</span>
+      {% elif current_state.state == 'expert_review' %}<span class="small muted">（专家评审中，内容冻结）</span>
+      {% elif is_owner and current_state.state == 'returned' %}<span class="small muted">（该条目已通过，整改期间不能修改）</span>{% endif %}
+    </div>
+    {% if not admin_can_edit_text %}
+    {% if item.statement %}<div class="field"><label class="field-label">满足情况说明</label><p class="mt-0 mb-0 prewrap">{{ item.statement }}</p></div>{% endif %}
+    {% if item.support_info %}<div class="field"><label class="field-label">相关文件</label><p class="mt-0 mb-0 prewrap">{{ item.support_info }}</p></div>{% endif %}
+    {% endif %}
+  </div>
+  {% if admin_can_edit_text %}
+  <form method="post" action="{% url 'evaluations:item_admin_edit' item.id %}" class="form-grid admin-edit-box" data-dirty-guard>
+    {% csrf_token %}
+    <div class="field">
+      <label class="field-label" for="a-statement-{{ item.id }}">满足情况说明{% if item.result != 'unevaluated' %} *{% endif %}</label>
+      <textarea class="input" id="a-statement-{{ item.id }}" name="statement" rows="4" {% if item.result != 'unevaluated' %}required{% endif %}>{{ item.statement }}</textarea>
+    </div>
+    <div class="field">
+      <label class="field-label" for="a-support-{{ item.id }}">相关文件（写入报告）</label>
+      <textarea class="input" id="a-support-{{ item.id }}" name="support_info" rows="2">{{ item.support_info }}</textarea>
+      <div class="hint">自评结论只能由企业修改。评价机构修改的说明文字企业可见，并记录在下方“填写与审核记录”中。</div>
+    </div>
+    <div class="flex" style="justify-content:flex-end"><button class="btn secondary sm" type="submit">保存修改</button></div>
+  </form>
+  {% endif %}
+  {% endif %}
+
+  {% if item.evaluated_by %}
+  <p class="small muted">最近填写：{{ item.evaluated_by|who }} · {{ item.evaluated_at|date:"Y-m-d H:i" }}</p>
+  {% endif %}
+
+  {% if can_comment %}
+  <form method="post" action="{% url 'evaluations:item_review_comment' item.id %}" class="form-grid comment-box" data-dirty-guard>
+    {% csrf_token %}
+    <div class="field">
+      <label class="field-label" for="rc-{{ item.id }}">逐条审核意见（企业可见，退回后企业据此修改）</label>
+      <textarea class="input" id="rc-{{ item.id }}" name="review_comment" rows="2" placeholder="例如：请补充第三方检测报告原件扫描件">{{ item.review_comment }}</textarea>
+    </div>
+    <div class="flex" style="justify-content:flex-end"><button class="btn secondary sm" type="submit">保存审核意见</button></div>
+  </form>
+  {% endif %}
+  <section id="item-evidence" aria-labelledby="evidence-heading" tabindex="-1">
+    <h4 id="evidence-heading">佐证材料{% if documents %}（{{ documents|length }}）{% endif %}</h4>
+    <div class="evd-list">
+      {% for evidence in documents %}
+      <div class="evd-item">
+        <span class="fn" title="SHA-256 {{ evidence.sha256 }}">{{ evidence.original_filename }}{% if evidence.description %} <span class="muted">— {{ evidence.description }}</span>{% endif %}</span>
+        <span class="meta">{{ evidence.extension }} · {{ evidence.size_display }}</span>
+        <a class="btn ghost sm" href="{% url 'evidence:download' evidence.id %}">下载</a>
+        {% if item_editable %}
+        <button class="btn ghost sm" type="button" data-modal-open="evd-del-{{ evidence.id }}">删除</button>
+        {% endif %}
+      </div>
+      {% if item_editable %}
+      <div class="modal-backdrop" id="evd-del-{{ evidence.id }}" role="dialog" aria-modal="true" aria-labelledby="delete-{{ evidence.id }}">
+        <div class="modal narrow">
+          <div class="modal-head"><h3 id="delete-{{ evidence.id }}">删除佐证材料</h3><button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button></div>
+          <div class="modal-body">确认删除「{{ evidence.original_filename }}」？报告将停止引用该文件。</div>
+          <div class="modal-foot">
+            <button class="btn secondary" type="button" data-modal-close>取消</button>
+            <form method="post" action="{% url 'evidence:delete' evidence.id %}" data-evidence-form>{% csrf_token %}<button class="btn danger" type="submit">确认删除</button></form>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+      {% empty %}
+      {% if not item_editable %}<p class="small muted mt-0 mb-0">尚未上传佐证材料。</p>{% endif %}
+      {% endfor %}
+    </div>
+    {% if item_editable %}
+    <form method="post" action="{% url 'evidence:upload' item.id %}" enctype="multipart/form-data" class="evidence-form" data-evidence-form>
+      {% csrf_token %}
+      <div class="field">
+        <label class="field-label" for="file-{{ item.id }}">选择文件（可多选）</label>
+        <input type="file" id="file-{{ item.id }}" name="file" accept=".doc,.docx,.pdf,.xls,.xlsx,.zip,.jpg,.jpeg,.png,.webp,.gif,.bmp" multiple required>
+      </div>
+      <div class="field">
+        <label class="field-label" for="desc-{{ item.id }}">材料说明（可选）</label>
+        <input type="text" class="input" id="desc-{{ item.id }}" name="description">
+      </div>
+      <button class="btn secondary" type="submit">上传</button>
+    </form>
+    {% endif %}
+  </section>
+  <div class="evidence-message" role="status" tabindex="-1"></div>
+  {% if item.history %}
+  <details class="item-history">
+    <summary>填写与审核记录</summary>
+  <div class="audit-history">
+    {% for log in item.history %}
+    <div>{{ log.created_at|date:"Y-m-d H:i" }} · {{ log.actor|who }} ·
+      {% if log.action == 'item.review' %}审核意见：{{ log.after.review_comment|default:"（已清除）" }}
+      {% elif log.action == 'item.admin_edit' %}评价机构修改了{% if log.before.statement != log.after.statement %}满足情况说明{% if log.before.support_info != log.after.support_info %}和{% endif %}{% endif %}{% if log.before.support_info != log.after.support_info %}评价支撑信息{% endif %}
+      {% elif log.after.result == 'satisfied' %}自评为「满足」{% elif log.after.result == 'not_satisfied' %}自评为「不满足」{% elif log.after.result == 'not_applicable' %}自评为「不适用」{% else %}{{ log.action }}{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  </details>
+  {% endif %}
+</section>

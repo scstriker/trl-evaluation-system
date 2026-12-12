@@ -1,12 +1,13 @@
 import re
 
 from django import forms
+from django.conf import settings
 from django.contrib.auth import authenticate
-from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.auth.forms import AuthenticationForm, SetPasswordForm
 from django.contrib.auth.models import User
 
 from apps.accounts import captcha
-from apps.accounts.models import EnterpriseProfile
+from apps.accounts.models import EnterpriseProfile, SystemConfig
 
 USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,19}$")
 PHONE_RE = re.compile(r"^1[3-9]\d{9}$")
@@ -78,11 +79,13 @@ class RegisterForm(forms.Form):
     company_name = forms.CharField(label="企业中文全称", max_length=255)
     credit_code = forms.CharField(label="统一社会信用代码", max_length=18)
     phone = forms.CharField(label="手机号码", max_length=11)
+    email = forms.EmailField(label="联系邮箱", max_length=254)
     captcha = forms.CharField(label="验证码", max_length=8)
 
     def __init__(self, *args, request=None, **kwargs):
         self.request = request
         super().__init__(*args, **kwargs)
+        self.fields["email"].required = settings.REQUIRE_ACCOUNT_EMAIL
 
     def clean_username(self):
         username = self.cleaned_data["username"].strip()
@@ -127,6 +130,13 @@ class RegisterForm(forms.Form):
         return cleaned
 
 
+class RecoveryPasswordForm(SetPasswordForm):
+    def clean_new_password1(self):
+        password = self.cleaned_data["new_password1"]
+        validate_password_strength(password)
+        return password
+
+
 class ResetPasswordForm(forms.Form):
     new_password = forms.CharField(label="新密码", strip=False)
 
@@ -134,3 +144,76 @@ class ResetPasswordForm(forms.Form):
         password = self.cleaned_data["new_password"]
         validate_password_strength(password)
         return password
+
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+SEAL_MAX_BYTES = 1024 * 1024
+SEAL_MAX_PIXELS = 4000
+
+
+def validate_seal_png(payload: bytes):
+    """校验印章可被完整解码为 PNG，避免仅文件头合法导致报告生成时崩溃。"""
+    from io import BytesIO
+
+    from docx import Document
+    from docx.shared import Mm
+
+    if not payload.startswith(PNG_SIGNATURE):
+        raise forms.ValidationError("印章图片须为 PNG 格式（建议透明背景）。")
+    try:
+        document = Document()
+        document.add_paragraph().add_run().add_picture(BytesIO(payload), width=Mm(10))
+    except Exception as exc:
+        raise forms.ValidationError("印章图片无法解码，请上传完整可用的 PNG（建议透明背景）。") from exc
+    try:
+        from PIL import Image
+
+        image = Image.open(BytesIO(payload))
+        image.load()
+        width, height = image.size
+        if width > SEAL_MAX_PIXELS or height > SEAL_MAX_PIXELS:
+            raise forms.ValidationError(f"印章图片边长不能超过 {SEAL_MAX_PIXELS} 像素。")
+    except forms.ValidationError:
+        raise
+    except ImportError:
+        pass
+    except Exception as exc:
+        raise forms.ValidationError("印章图片无法解码，请上传完整可用的 PNG（建议透明背景）。") from exc
+
+
+class SystemConfigForm(forms.ModelForm):
+    seal_upload = forms.FileField(label="上传印章图片", required=False)
+    clear_seal = forms.BooleanField(label="移除当前印章图片", required=False)
+
+    class Meta:
+        model = SystemConfig
+        fields = ["expert_review_days", "rectify_days", "expert_fee_default"]
+
+    def clean_expert_review_days(self):
+        days = self.cleaned_data["expert_review_days"]
+        if not 1 <= days <= 60:
+            raise forms.ValidationError("专家评审期限须在 1～60 天之间。")
+        return days
+
+    def clean_rectify_days(self):
+        days = self.cleaned_data["rectify_days"]
+        if not 1 <= days <= 90:
+            raise forms.ValidationError("整改期限须在 1～90 天之间。")
+        return days
+
+    def clean_expert_fee_default(self):
+        fee = self.cleaned_data["expert_fee_default"]
+        if fee < 0:
+            raise forms.ValidationError("劳务费不能为负数。")
+        return fee
+
+    def clean_seal_upload(self):
+        upload = self.cleaned_data.get("seal_upload")
+        if not upload:
+            return upload
+        if upload.size > SEAL_MAX_BYTES:
+            raise forms.ValidationError("印章图片不能超过 1MB。")
+        payload = upload.read()
+        upload.seek(0)
+        validate_seal_png(payload)
+        return upload

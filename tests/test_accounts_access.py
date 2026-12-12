@@ -1,7 +1,9 @@
 import re
+from urllib.parse import urlsplit
 
 import pytest
 from django.contrib.auth.models import User
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from apps.accounts import captcha
@@ -38,6 +40,29 @@ def test_credit_code_checksum():
     assert is_valid_credit_code(VALID_CODE)
     assert not is_valid_credit_code(WRONG_CODE)
     assert not is_valid_credit_code("123")
+
+
+def test_server_registration_and_one_use_recovery(client, admin_user, settings):
+    settings.REQUIRE_ACCOUNT_EMAIL = True
+    missing = client.post("/register/", _register_payload(client))
+    assert "email" in missing.context["form"].errors
+    address = "office@example.org"
+    client.post("/register/", _register_payload(client, email=address))
+    profile = EnterpriseProfile.objects.get(user__username="gamma01")
+    assert profile.user.email == address
+    assert client.post("/password/reset/", {"email": address}).url == "/password/sent/"
+    assert not mail.outbox
+    client.force_login(admin_user)
+    client.post(f"/users/{profile.pk}/approve/")
+    client.logout()
+    assert client.post("/password/reset/", {"email": address}).url == "/password/sent/"
+    link = urlsplit(re.search(r"https?://\S+", mail.outbox[0].body).group()).path
+    target = client.get(link).url
+    invalid = client.post(target, {"new_password1": "short", "new_password2": "short"})
+    assert "new_password1" in invalid.context["form"].errors
+    assert client.post(target, {"new_password1": "NewPassword2", "new_password2": "NewPassword2"}).url == "/password/complete/"
+    assert not client.get(link).context["validlink"]
+    assert client.login(username="gamma01", password="NewPassword2")
 
 
 def test_register_then_pending_login_then_approve(client, rules, admin_user):
@@ -136,8 +161,10 @@ def test_admin_only_pages(client, enterprise, admin_user):
         assert client.get(url).status_code == 403, url
     assert client.get("/rules/process/").status_code == 200
     client.force_login(admin_user)
-    for url in ["/rules/trl/", "/rules/mrl/", "/users/", "/audit/", "/rules/process/"]:
+    for url in ["/rules/trl/", "/users/", "/audit/", "/rules/process/"]:
         assert client.get(url).status_code == 200, url
+    # 制造成熟度细则未导入时，MRL 细则页转到 TRL 细则页
+    assert client.get("/rules/mrl/").url == "/rules/trl/"
     # 管理员不申报项目
     assert client.get("/projects/new/").status_code == 403
 
@@ -177,7 +204,7 @@ def test_pages_render_without_forbidden_wording(client, enterprise, admin_user, 
             assert not found, (user.username, url, found and found.group(0))
 
 
-def test_create_project_via_form(client, enterprise, mrl_rules):
+def test_create_project_via_form(client, enterprise, mrl_rules, specialty_other):
     client.force_login(enterprise)
     response = client.post(
         "/projects/new/",
@@ -189,6 +216,7 @@ def test_create_project_via_form(client, enterprise, mrl_rules):
             "trl_target": "3",
             "include_mrl": "on",
             "mrl_target": "2",
+            "specialty": specialty_other.pk,
             "remark": "",
         },
     )
@@ -199,7 +227,7 @@ def test_create_project_via_form(client, enterprise, mrl_rules):
     assert {a.system for a in project.assessments.all()} == {"trl", "mrl"}
 
 
-def test_create_project_requires_a_system(client, enterprise):
+def test_create_project_requires_a_system(client, enterprise, mrl_rules):
     client.force_login(enterprise)
     response = client.post("/projects/new/", {"name": "空项目", "tech_type": "hardware", "trl_target": "3"})
     assert response.status_code == 200

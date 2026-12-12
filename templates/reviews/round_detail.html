@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% load ui %}
+{% block title %}评审管理 · {{ project.name }}{% endblock %}
+{% block extra_head %}
+{% load static %}
+<link rel="stylesheet" href="{% static 'css/review-workspace.css' %}">
+<script src="{% static 'js/review-workspace.js' %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="page page-wide">
+  <div class="page-head">
+    <div>
+      <h1>{{ project.name }}</h1>
+      <div class="sub">{{ project.applicant }}{% if project.specialty %} · {{ project.specialty.name }}{% endif %} · {{ sys.name }}评价第 {{ round.number }} 轮 · {{ stats.total }} 条 · 提交于 {{ round.submitted_at|date:"Y-m-d H:i" }}</div>
+    </div>
+    <div class="actions">
+      <a class="btn ghost sm" href="{% url 'evaluations:assessment_detail' project.id sys.code %}">查看评价页</a>
+      <a class="btn ghost sm" href="{% url 'reviews:board' %}">← 返回专家评审</a>
+    </div>
+  </div>
+
+  {% if rounds|length > 1 %}
+  <div class="filter-tabs" aria-label="评审轮次">
+    {% for r in rounds %}<a href="{% url 'reviews:round_detail' r.id %}" {% if r.id == round.id %}aria-current="true"{% endif %}>第 {{ r.number }} 轮 <span>{{ r.get_status_display }}</span></a>{% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="status-summary">
+    {% if round.status == 'assigning' %}
+    <span class="tag warning">待分配</span>
+    <span>还有 {{ free_count }} 个席位</span>
+    <a href="{% url 'reviews:assign' round.id %}">去分配专家 →</a>
+    {% elif round.status == 'reviewing' %}
+    <span class="tag info">专家评审中</span>
+    <span>已提交 {{ submitted|length }} / 3</span>
+    {% elif round.status == 'ruling' %}
+    <strong>终审</strong>
+    {% if stats.unruled %}<span>待裁定 {{ stats.unruled }} 条</span>{% endif %}
+    {% if stats.missing_feedback %}<span>待补整改要求 {{ stats.missing_feedback }} 条</span>{% endif %}
+    <a href="#finalize">{% if stats.unruled or stats.missing_feedback %}查看提交条件{% else %}提交终审结果{% endif %}</a>
+    {% elif round.status == 'rectifying' %}
+    <span class="tag warning">{{ stats.fail }} 条需整改</span>
+    <span>截止 {{ round.rectify_due_at|date:"Y-m-d H:i" }}</span>
+    {% if round.rectify_overdue %}<span class="tag warning">已逾期</span>{% endif %}
+    <button class="btn ghost sm" type="button" data-modal-open="rectify-extend-modal">延长整改期限…</button>
+    {% else %}
+    <span class="tag success">已结束</span>
+    <span>{{ round.get_outcome_display }}</span>
+    {% if round.finalized_at %}<span class="hint">{{ round.finalized_by|who }} · {{ round.finalized_at|date:"Y-m-d H:i" }}</span>{% endif %}
+    {% endif %}
+  </div>
+  {% if round.feedback_summary and round.status == 'closed' %}
+  <p class="small muted">终审意见 {{ round.feedback_summary }}</p>
+  {% endif %}
+  <details class="disclosure"{% if not ruling %} open{% endif %}>
+  <summary>专家组（第 {{ round.number }} 轮）</summary>
+  <div class="slot-grid">
+    {% for slot, a in slots %}
+    <div class="slot-card{% if a and a.is_overdue %} overdue{% endif %}">
+      <div class="slot-no">席位 {{ slot }}{% if slot == 1 %} · 组长{% endif %}</div>
+      {% if a %}
+      <div class="slot-name"><a href="{% url 'experts:expert_detail' a.expert.expert_profile.pk %}">{{ a.expert.expert_profile.name }}</a></div>
+      <div class="small muted">{{ a.expert.expert_profile.organization }}{% if a.expert.expert_profile.title %} · {{ a.expert.expert_profile.title }}{% endif %}</div>
+      <div class="slot-status">
+        {% if a.status == 'submitted' %}<span class="tag success">已提交</span>
+        {% elif a.is_overdue %}<span class="tag warning">逾期 {{ a.overdue_days }} 天</span>
+        {% elif a.status == 'invited' %}<span class="tag neutral">待接受</span>
+        {% else %}<span class="tag info">评审中</span>{% endif %}
+      </div>
+      <table class="slot-meta">
+        <tr><th>分配</th><td>{{ a.assigned_at|date:"m-d H:i" }}</td></tr>
+        <tr><th>截止</th><td>{{ a.due_at|date:"m-d H:i" }}</td></tr>
+        {% if a.pledged_at %}<tr><th>承诺</th><td>{{ a.pledged_at|date:"m-d H:i" }}（{{ a.pledge_version }}）</td></tr>{% endif %}
+        {% if a.submitted_at %}<tr><th>提交</th><td>{{ a.submitted_at|date:"m-d H:i" }}</td></tr>{% endif %}
+        {% if a.remind_count %}<tr><th>催办</th><td>{{ a.remind_count }} 次</td></tr>{% endif %}
+      </table>
+      {% if a.status == 'invited' or a.status == 'accepted' %}
+      <div class="flex" style="gap:6px;margin-top:10px">
+        <form method="post" action="{% url 'reviews:remind' a.id %}">{% csrf_token %}<button class="btn secondary sm" type="submit">催办</button></form>
+        <button class="btn ghost sm" type="button" data-modal-open="extend-{{ a.id }}">延期…</button>
+        <a class="btn ghost sm" href="{% url 'reviews:reassign' a.id %}">更换…</a>
+      </div>
+      {% endif %}
+      {% else %}
+      <div class="slot-empty">待分配</div>
+      {% if round.status == 'assigning' %}<a class="btn primary sm" href="{% url 'reviews:assign' round.id %}">分配专家</a>{% endif %}
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% if history %}
+  <div class="small muted" style="margin-top:8px">
+    {% for h in history %}<div>席位 {{ h.slot }} · {{ h.expert.expert_profile.name }} · {{ h.get_status_display }}{% if h.decline_reason %}：{{ h.decline_reason }}{% endif %}{% if h.cancel_reason %}：{{ h.cancel_reason }}{% endif %}{% if h.status == 'declined' and not h.replaced_by.exists %} · <a href="{% url 'reviews:reassign' h.id %}">改派</a>{% endif %}</div>{% endfor %}
+  </div>
+  {% endif %}
+  </details>
+
+  {% if not submitted %}
+  <div class="card"><div class="empty-state">尚未收到专家意见</div></div>
+  {% else %}
+  <nav id="decisions" class="filter-tabs filter-tabs--compact" aria-label="条目筛选">
+    <a href="?" {% if not show %}aria-current="true"{% endif %}>全部 <span>{{ stats.total }}</span></a>
+    <a href="?show=split" {% if show == 'split' %}aria-current="true"{% endif %}>意见不一致 <span>{{ stats.split }}</span></a>
+    {% if ruling %}<a href="?show=unruled" {% if show == 'unruled' %}aria-current="true"{% endif %}>未终审 <span>{{ stats.unruled }}</span></a>{% endif %}
+    {% if ruling or stats.fail %}<a href="?show=fail" {% if show == 'fail' %}aria-current="true"{% endif %}>不通过 <span>{{ stats.fail }}</span></a>{% endif %}
+  </nav>
+  {% for group in groups %}
+  <details class="decision-group" data-group="{{ group.key }}"{% if group.open %} open{% endif %}>
+    <summary>{{ group.label }} · {{ group.rows|length }} 条</summary>
+    {% if group.key == 'consensus' %}
+    <form class="consensus-action" method="post" action="{% url 'reviews:confirm_unanimous' round.id %}">
+      {% csrf_token %}
+      {% if stats.unanimous_failures %}<span class="small">其中 {{ stats.unanimous_failures }} 条不通过，确认后需逐条填写整改要求。</span>{% endif %}
+      <button class="btn primary sm" type="submit">按专家一致意见批量确认（{{ group.rows|length }} 条）</button>
+    </form>
+    {% endif %}
+    {% for row in group.rows %}
+    {% include 'reviews/_decision.html' with ri=row.item %}
+    {% endfor %}
+  </details>
+  {% empty %}
+  <div class="card"><div class="empty-state">没有符合筛选条件的条目</div></div>
+  {% endfor %}
+  {% endif %}
+
+  {# ---------- 提交终审结果 ---------- #}
+  {% if ruling %}
+  <div class="card finalize-card" id="finalize">
+    <div class="card-head"><h2>提交终审结果</h2></div>
+    {% if stats.unruled or stats.missing_feedback %}
+    <div class="card-body">
+      {% if stats.unruled %}<a href="?show=unruled#decisions">还有 {{ stats.unruled }} 条未终审</a>{% endif %}
+      {% if stats.missing_feedback %}<a href="?show=fail#decisions">{{ stats.missing_feedback }} 条缺整改要求</a>{% endif %}
+    </div>
+    {% else %}
+    <form method="post" action="{% url 'reviews:finalize' round.id %}" class="card-body form-grid" data-dirty-guard>
+      {% csrf_token %}
+      {% if stats.fail %}
+      <p class="mt-0 mb-0">提交后，{{ stats.fail }} 条不通过的条目将退回企业整改。此前连续达标的级别将通过审核。</p>
+      <div class="field" style="max-width:280px">
+        <label class="field-label" for="rectify_days">整改期限（天）</label>
+        <input class="input" type="number" id="rectify_days" name="rectify_days" min="1" max="90" value="{{ config.rectify_days }}">
+      </div>
+      {% else %}
+      <p class="mt-0 mb-0">全部 {{ stats.total }} 条通过。提交后，系统会将本轮专家组填入空白的第三方评价组。</p>
+      {% endif %}
+      <div class="field">
+        <label class="field-label" for="summary">终审意见总述（企业可见，可选）</label>
+        <textarea class="input" id="summary" name="summary" rows="3" placeholder="对本轮评审的总体意见。不要写专家姓名。"></textarea>
+      </div>
+      <label class="check-line"><input type="checkbox" name="confirm" value="1" required><span>我已逐条核对三位专家的意见，确认以上终审结果。</span></label>
+      <div class="flex" style="justify-content:flex-end"><button class="btn primary" type="submit">提交终审结果</button></div>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block modals %}
+{% for slot, a in slots %}{% if a and a.status in 'invited accepted' %}
+<div class="modal-backdrop" id="extend-{{ a.id }}" role="dialog" aria-modal="true">
+  <div class="modal narrow">
+    <div class="modal-head"><h3>延长评审期限 · 席位 {{ a.slot }}</h3><button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button></div>
+    <form method="post" action="{% url 'reviews:extend' a.id %}">
+      {% csrf_token %}
+      <div class="modal-body form-grid">
+        <p class="mt-0 mb-0">{{ a.expert.expert_profile.name }}当前截止 {{ a.due_at|date:"Y-m-d H:i" }}{% if a.is_overdue %}（已逾期 {{ a.overdue_days }} 天，从今天起算）{% endif %}。</p>
+        <div class="field"><label class="field-label" for="days-{{ a.id }}">延长天数</label><input class="input" type="number" id="days-{{ a.id }}" name="days" min="1" max="30" value="7"></div>
+      </div>
+      <div class="modal-foot"><button class="btn secondary" type="button" data-modal-close>取消</button><button class="btn primary" type="submit">确认延期</button></div>
+    </form>
+  </div>
+</div>
+{% endif %}{% endfor %}
+
+{% if round.status == 'rectifying' %}
+<div class="modal-backdrop" id="rectify-extend-modal" role="dialog" aria-modal="true">
+  <div class="modal narrow">
+    <div class="modal-head"><h3>延长整改期限</h3><button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button></div>
+    <form method="post" action="{% url 'reviews:extend_rectify' round.id %}">
+      {% csrf_token %}
+      <div class="modal-body form-grid">
+        <p class="mt-0 mb-0">当前截止 {{ round.rectify_due_at|date:"Y-m-d H:i" }}。延长后企业会收到通知。</p>
+        <div class="field"><label class="field-label" for="rectify-days">延长天数</label><input class="input" type="number" id="rectify-days" name="days" min="1" max="60" value="7"></div>
+      </div>
+      <div class="modal-foot"><button class="btn secondary" type="button" data-modal-close>取消</button><button class="btn primary" type="submit">确认延长</button></div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

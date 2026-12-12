@@ -10,3 +10,6 @@ staticfiles/
 .DS_Store
 Thumbs.db
 *.log
+.env
+.qa/
+url.txt

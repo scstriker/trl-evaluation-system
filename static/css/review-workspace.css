@@ -1,0 +1,136 @@
+.task-list .page-head, .review-item, .decision, .decision-header { overflow-wrap: anywhere; }
+.task-progress, .task-pager, .task-save, .material-heading, .material-file,
+.decision-header, .decision-actions, .decision-expert, .consensus-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.task-pager, .task-progress, .task-save, .consensus-action {
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  font-size: 14px;
+}
+.task-progress { border: 1px solid var(--border); margin-bottom: var(--space-4); }
+.task-progress > button, .decision-header > a { margin-left: auto; }
+.task-pager, .task-save, .decision-actions { justify-content: flex-end; }
+.task-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  border: 1px solid var(--border);
+  border-top-color: var(--brand-navy);
+}
+.task-save span:empty { display: none; }
+.task-save span { margin-right: auto; }
+.review-switch { display: none; }
+.review-item, .decision, #decisions, #finalize { scroll-margin-top: calc(var(--header-height) + var(--space-4)); }
+.review-item p, .decision p { margin: 6px 0 0; }
+.review-item .hint { margin-top: var(--space-2); }
+.review-item .card-head { color: var(--brand-navy); padding-block: var(--space-3); }
+.review-materials, .opinion-col, .review-verdict, .decision-form .field { min-width: 0; }
+.review-verdict { padding: 0; margin: 0; border: 0; }
+.review-verdict legend { font-size: 13px; font-weight: 600; line-height: 16px; margin-bottom: 6px; padding: 0; }
+.review-verdict .choice-grid { grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+.review-verdict .choice-card { text-align: center; padding: var(--space-2); }
+.review-verdict .choice-card:has(input:checked) { color: var(--brand-navy); }
+.review-verdict:not(:has(input[value="fail"]:checked)) .hint { display: none; }
+.material-list { margin-top: var(--space-4); }
+.material-file {
+  border-top: 1px solid var(--border);
+  padding: var(--space-2) var(--space-3);
+  font-size: 14px;
+}
+.material-name { flex: 1 1 180px; }
+.material-file:has([aria-current]) { background: var(--info-bg); }
+.material-preview[aria-current] { font-weight: 700; text-decoration: underline; }
+.material-viewer { scroll-margin: calc(var(--header-height) + 12px) 0 76px; }
+.material-viewer:not(:empty) { border: 1px solid var(--border); background: var(--surface-sunken); }
+.material-viewer iframe, .material-viewer img {
+  display: block;
+  width: 100%;
+  height: clamp(360px, 64vh, 860px);
+  border: 0;
+  object-fit: contain;
+}
+
+.decision-group {
+  margin-top: var(--space-4);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.decision-group summary {
+  padding: var(--space-3) var(--space-4);
+  color: var(--brand-navy);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.decision-group[data-group="split"] summary, .decision-group[data-group="feedback"] summary {
+  color: var(--warning);
+  background: var(--warning-bg);
+}
+.consensus-action { justify-content: space-between; background: var(--info-bg); }
+.decision { padding: var(--space-4); border-top: 1px solid var(--border); }
+.decision h3 { font-size: 16px; margin: var(--space-2) 0 0; }
+.decision-header .mono { font-weight: 600; color: var(--brand-navy); }
+.decision-opinions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  border: 1px solid var(--border);
+  background: var(--border);
+  gap: 1px;
+  margin-top: var(--space-3);
+  font-size: 14px;
+  line-height: 22px;
+}
+.decision-opinions section { padding: var(--space-3) var(--space-4); background: var(--surface-sunken); }
+.decision-expert { justify-content: space-between; }
+.decision-form {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr) auto;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+.decision-feedback { grid-column: 2; }
+.decision-actions { grid-column: 3; align-self: end; }
+.decision-form textarea { display: block; }
+.decision-outcome { margin-top: var(--space-3); }
+.decision-outcome strong { margin-right: var(--space-2); }
+
+@media (max-width: 900px) {
+  .review-item, .decision, #decisions, #finalize { scroll-margin-top: 108px; }
+  .material-viewer { scroll-margin-block: 108px 96px; }
+  .review-item .card-head, .review-item .card-body { padding: var(--space-3); }
+  .review-item[data-pane] .review-switch { display: flex; width: 100%; }
+  .review-switch button {
+    flex: 1;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 10px;
+    color: var(--ink-muted);
+    font: inherit;
+  }
+  .review-switch [aria-pressed="true"] { color: var(--brand-navy); border-color: var(--brand-navy); background: var(--info-bg); font-weight: 600; }
+  .review-item[data-pane="materials"] .opinion-col,
+  .review-item[data-pane="opinion"] .review-materials { display: none; }
+  .review-item[data-pane] .opinion-col { border: 0; padding: 0; }
+  .decision-form, .decision-opinions { grid-template-columns: minmax(0, 1fr); }
+  .decision-feedback, .decision-actions { grid-column: 1; }
+  .task-list table.data, .task-list tbody { display: block; }
+  .task-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .task-list tr { display: grid; padding: var(--space-4); gap: var(--space-2); grid-template-columns: 1fr auto; }
+  .task-list tr + tr { border-top: 1px solid var(--border); }
+  .task-list table.data td { border: 0; padding: 0; white-space: normal; overflow-wrap: anywhere; }
+  .task-list td:first-child, .task-list td:last-child { grid-column: 1 / -1; }
+  .task-list td:nth-child(3)::after { content: " 条"; }
+  .task-list td:nth-child(4)::before { content: "分配 "; }
+  .task-list td:nth-child(5)::before { content: "截止 "; }
+}
+@media (max-width: 600px) {
+  .task-save, .task-progress { padding: var(--space-2); gap: var(--space-2); }
+  .task-save .btn { flex: 1 1 auto; padding-inline: 8px; font-size: 14px; }
+  .task-save span { width: 100%; }
+  .material-name { flex-basis: 100%; }
+  .decision, .decision-opinions section { padding: var(--space-3); }
+}

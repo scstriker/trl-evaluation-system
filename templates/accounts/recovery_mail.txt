@@ -1,0 +1,5 @@
+您申请重置评价系统账号 {{ user.get_username }} 的登录密码。请在一小时内打开以下链接：
+
+{{ protocol }}://{{ domain }}{% url 'accounts:password_reset_confirm' uidb64=uid token=token %}
+
+如果您没有发起此请求，请忽略本邮件。

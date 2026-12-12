@@ -1,0 +1,42 @@
+{% load ui %}
+<article class="report-record{% if current %} report-record--current{% endif %}">
+  <div class="report-row">
+    <div>
+      {% if current %}
+      <h2>{{ version.get_report_type_display }} <span>V{{ version.version }}</span></h2>
+      {% else %}
+      <h3>V{{ version.version }}</h3>
+      {% endif %}
+      <div class="report-meta">
+        <time datetime="{{ version.generated_at|date:'c' }}">{{ version.generated_at|date:"Y-m-d H:i" }} 出具</time>
+        <span>{{ version.report_no }}</span>
+        <span>{{ version.level_display }}</span>
+      </div>
+    </div>
+    <div class="report-actions">
+      <a class="btn {% if current %}primary{% else %}secondary sm{% endif %}" href="{% url 'reports:download_report' version.id %}">下载 Word</a>
+      {% if version.pdf_file %}
+      <a class="btn secondary{% if not current %} sm{% endif %}" href="{% url 'reports:download_report_pdf' version.id %}">下载 PDF</a>
+      {% elif is_admin and pdf_tool %}
+      <form method="post" action="{% url 'reports:make_pdf' version.id %}">
+        {% csrf_token %}
+        <button class="btn secondary{% if not current %} sm{% endif %}" type="submit">补生成 PDF</button>
+      </form>
+      {% endif %}
+      <a class="btn ghost{% if not current %} sm{% endif %}" href="{% url 'reports:preview_version' version.id %}">在线预览</a>
+    </div>
+  </div>
+  <div class="report-archive">
+    {% if version.overview_file_id %}
+    <a href="{% url 'reports:download_report_overview' version.id %}">下载归档企业材料</a>
+    {% endif %}
+    {% if version.wbst_file_id %}<a href="{% url 'reports:download_report_wbst' version.id %}">下载 WBST</a>{% endif %}
+    {% if version.support_file_id %}<a href="{% url 'reports:download_report_support' version.id %}">下载评价支撑信息</a>{% endif %}
+    <details>
+      <summary>文件信息</summary>
+      <p>{{ version.filename }} · {{ version.generated_by|who }}</p>
+      <p>Word SHA-256 <code>{{ version.sha256 }}</code></p>
+      {% if version.pdf_sha256 %}<p>PDF SHA-256 <code>{{ version.pdf_sha256 }}</code></p>{% endif %}
+    </details>
+  </div>
+</article>

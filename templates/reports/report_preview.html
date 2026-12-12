@@ -1,110 +1,100 @@
 {% extends "base.html" %}
-{% load ui %}
+{% load static ui %}
 {% block title %}{{ report.title }} · {{ project.name }}{% endblock %}
-{% block header_title %}评价报告{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/report-delivery.css' %}">{% endblock %}
+{% block body_attrs %}{% if not print_allowed %}class="print-locked"{% endif %}{% endblock %}
 
 {% block content %}
-<div class="page page-wide">
-  <div class="no-print">
-    {% include "evaluations/_project_head.html" with tab="report" tabs=assessment_tabs %}
-  </div>
-
-  <div class="report-type-tabs no-print" role="tablist" aria-label="报告类型">
-    {% for t in tabs %}
-      {% if t.available %}
-      <a href="?type={{ t.type }}" role="tab" {% if t.type == report_type %}aria-current="true"{% endif %}>
-        {{ t.label }}
-        {% if t.reasons %}<span class="state muted">未达目标</span>{% else %}<span class="state ok">可出具</span>{% endif %}
-      </a>
-      {% else %}
-      <span class="disabled" title="{{ t.reasons|join:'；' }}">{{ t.label }}<span class="state muted">不可用</span></span>
+<div class="page page-wide report-delivery">
+  {% include "reports/_report_header.html" %}
+  <section class="page-hero no-print">
+    <div class="page-hero__main">
+      <h2>{{ report.title }}{% if latest %} · V{{ next_version }} 草稿{% endif %}</h2>
+      {% include "reports/_request_status.html" %}
+      {% if blockers %}
+      <ul class="checklist checklist--blockers">
+        {% for blocker in blockers %}<li>{{ blocker }}</li>{% endfor %}
+      </ul>
       {% endif %}
-    {% endfor %}
-  </div>
-
-  <div class="flex-between no-print" style="margin-bottom:16px">
-    <div class="small muted">在线预览与生成的 Word 报告内容一致。{% if blockers %}未达到生成条件时，预览仅包含已审核通过的级别。{% endif %}</div>
-    <div class="flex">
+      {% if latest %}
+      <a href="?type={{ report_type }}">← 返回已出具版本</a>
+      {% endif %}
+      {% if is_admin and not pdf_tool %}<p class="hint">当前仅能生成 Word。安装 LibreOffice 后可补生成 PDF。</p>{% endif %}
+    </div>
+    <div class="report-actions">
       {% if is_admin %}
-        {% if can_generate %}
-        <button class="btn primary" type="button" data-modal-open="generate-modal">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="M12 11v6M9 14l3 3 3-3"/></svg>
-          生成 Word 报告
-        </button>
-        {% else %}
-        <button class="btn secondary" type="button" data-modal-open="blocker-modal">生成 Word 报告</button>
+        {% if pending_request %}
+        <button class="btn primary" type="button" data-modal-open="approve-request-modal" {% if blockers %}disabled{% endif %}>审核通过并生成报告…</button>
+        <button class="btn secondary" type="button" data-modal-open="reject-request-modal">驳回…</button>
+        {% elif can_generate %}
+        <button class="btn primary" type="button" data-modal-open="generate-modal">生成 Word 报告</button>
         {% endif %}
+        <a class="btn secondary" href="{% url 'reports:front_matter' project.id %}?type={{ report_type }}">编辑封面扉页</a>
+      {% elif can_request %}
+        <button class="btn primary" type="button" data-modal-open="request-modal">{% if latest %}申请导出新版本…{% else %}申请报告导出…{% endif %}</button>
       {% endif %}
       {% if can_edit_info %}<button class="btn secondary" type="button" data-modal-open="info-modal">编辑报告信息</button>{% endif %}
-      <button class="btn ghost" type="button" onclick="window.print()">打印 / 存为 PDF</button>
+      {% if print_allowed %}<button class="btn ghost" type="button" onclick="window.print()">打印预览</button>{% endif %}
     </div>
-  </div>
+  </section>
 
-  {% if blockers %}
-  <div class="alert {% if is_admin %}warning{% else %}info{% endif %} no-print" style="margin-bottom:16px">
-    <strong>{% if is_admin %}暂不能生成本报告：{% else %}报告尚未出具：{% endif %}</strong>{{ blockers|join:"；" }}。
-  </div>
-  {% endif %}
-
-  <div class="card no-print" style="margin-bottom:24px">
-    <div class="card-head"><h2>已出具版本 · {{ report.title }}</h2><span class="small muted">每次生成版本号递增，文件 SHA-256 存档</span></div>
-    {% if reports %}
-    <div class="table-wrap">
-      <table class="data">
-        <thead><tr><th class="num">版本</th><th>报告编号</th><th>文件名</th><th class="num">达成等级</th><th class="nowrap">生成时间</th><th>生成人</th><th>SHA-256</th><th class="nowrap">操作</th></tr></thead>
-        <tbody>
-          {% for r in reports %}
-          <tr>
-            <td class="num"><span class="tag brand">V{{ r.version }}</span></td>
-            <td class="mono small">{{ r.report_no }}</td>
-            <td>{{ r.filename }}</td>
-            <td class="num">{{ r.level_display }}</td>
-            <td class="nowrap">{{ r.generated_at|date:"Y-m-d H:i" }}</td>
-            <td>{{ r.generated_by|who }}</td>
-            <td class="mono small" style="word-break:break-all">{{ r.sha256|slice:":16" }}…</td>
-            <td class="nowrap"><a class="btn secondary sm" href="{% url 'reports:download_report' r.id %}">下载 Word</a></td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+  <section class="report-package no-print">
+    <div class="upload-card">
+      <div class="upload-card__head">
+        <h2 class="upload-card__title">企业报告材料</h2>
+        <div class="upload-card__actions">
+          <a class="btn ghost sm" href="{% url 'reports:enterprise_template' 'package' %}">下载模板</a>
+          {% if package %}<a class="btn ghost sm" href="{% url 'reports:enterprise_download' package.id %}">下载已填文件</a>{% endif %}
+        </div>
+      </div>
+      {% if package %}
+      <div class="upload-card__meta">{{ package.original_filename }} · {{ package.uploaded_at|date:"Y-m-d H:i" }} 上传</div>
+      {% endif %}
+      {% if is_owner %}
+      <form method="post" action="{% url 'reports:enterprise_upload' project.id %}" enctype="multipart/form-data">
+        {% csrf_token %}
+        <input type="hidden" name="type" value="{{ report_type }}">
+        <input type="hidden" name="kind" value="package">
+        <div class="file-upload-row">
+          <input type="file" name="file" class="input" aria-label="企业报告材料 Word 文件" aria-describedby="package-note" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>
+          <button class="btn secondary sm" type="submit">{% if package %}重新上传{% else %}上传{% endif %}</button>
+        </div>
+        <p class="field-hint" id="package-note">请按模板填写第 1～3 章及附录 A、B，上传一份 .docx。附录 A 使用模板内的 WBST 表。</p>
+      </form>
+      {% endif %}
     </div>
-    {% else %}
-    <div class="card-body muted small">尚未出具该类型的报告。</div>
-    {% endif %}
-  </div>
+  </section>
 
-  {# ================= 报告在线预览 ================= #}
+  {% if not print_allowed %}<div class="print-note">导出申请通过后即可打印。</div>{% endif %}
+
   <div class="report-sheet">
-    <div class="report-no">报告编号：{{ report_no_preview }}{% if not reports %}（生成时确定）{% endif %}</div>
+    <div class="report-no">报告编号：{{ report_no_preview }}{% if not latest %}（生成时确定）{% endif %}</div>
     <h1>{{ report.title }}</h1>
     <div class="report-cover-rule"></div>
     <div class="cover-proj">{{ project.name }}</div>
-    <div class="cover-issuer">{{ project.issuer }}</div>
-    <div class="cover-date">{% now "Y 年 n 月" %}</div>
+    <div class="cover-issuer">委托单位：{{ report.front.applicant }}<br>评价报告出具单位：{{ report.front.issuer }}</div>
+    <div class="cover-date">{{ report.front.issue_date_cn }}</div>
 
     <div class="page-break"></div>
-    {% for block in report.blocks %}
-      {% if block.kind == 'h1' %}<h2>{{ block.text }}</h2>
-      {% elif block.kind == 'h2' %}<h3>{{ block.text }}</h3>
-      {% elif block.kind == 'p' %}<p>{% if block.strong %}<strong>{{ block.text|linebreaksbr }}</strong>{% else %}{{ block.text|linebreaksbr }}{% endif %}</p>
-      {% elif block.kind == 'caption' %}<div class="tbl-cap">{{ block.text }}</div>
-      {% elif block.kind == 'table' %}
-      <table class="data">
-        {% if block.info %}
-        <tbody>{% for row in block.rows %}<tr><th style="width:200px">{{ row.0 }}</th><td>{{ row.1 }}</td></tr>{% endfor %}</tbody>
-        {% else %}
-        <thead><tr>{% for h in block.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
-        <tbody>{% for row in block.rows %}<tr>{% for cell in row %}<td>{{ cell|linebreaksbr }}</td>{% endfor %}</tr>{% endfor %}</tbody>
-        {% endif %}
+    <div class="report-title-page">
+      <div class="tp-title">{{ report.title }}</div>
+      <div class="tp-proj">{{ project.name }}</div>
+      <table class="tp-sign">
+        <tr><th>编制：</th><td>{{ report.front.compiled_by|default:"—" }}</td></tr>
+        <tr><th>审核：</th><td>{{ report.front.checked_by|default:"—" }}</td></tr>
+        <tr><th>批准：</th><td>{{ report.front.approved_by|default:"—" }}</td></tr>
       </table>
-      {% endif %}
-    {% endfor %}
+      <div class="tp-issuer">{% if seal_ready %}<span class="tp-seal">（印章）</span>{% else %}<span class="tp-seal muted">（盖章）</span>{% endif %}{{ report.front.issuer }}<br>{{ report.front.issue_date_cn }}</div>
+    </div>
+
+    <div class="page-break"></div>
+    {% include "reports/_report_blocks.html" with blocks=report.blocks %}
   </div>
 </div>
 {% endblock %}
 
 {% block modals %}
-{% if is_admin and can_generate %}
+{% if is_admin and can_generate and not pending_request %}
 <div class="modal-backdrop" id="generate-modal" role="dialog" aria-modal="true">
   <div class="modal">
     <div class="modal-head"><h3>生成 {{ report.title }}</h3><button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button></div>
@@ -114,11 +104,11 @@
           <tr><th>报告编号</th><td class="mono">{{ report_no_preview }}</td></tr>
           <tr><th>版本</th><td>V{{ next_version }}</td></tr>
           {% for part in report.parts %}<tr><th>{{ part.sys.name }}</th><td>目标 {{ part.sys.abbr }} {{ part.target }} · 达成 {{ part.sys.abbr }} {{ part.achieved }} · {{ part.counts.completed }} 条核验记录</td></tr>{% endfor %}
-          <tr><th>评价组成员</th><td>{{ report.team|length }} 人</td></tr>
+          <tr><th>评价组成员</th><td>{% for label, members in report.team %}{{ label }} {{ members|length }} 人{% if not forloop.last %}；{% endif %}{% endfor %}</td></tr>
           <tr><th>佐证材料</th><td>{{ report.evidence_files|length }} 项</td></tr>
         </tbody>
       </table>
-      <p class="muted small mb-0" style="margin-top:12px">生成后相关评价变为“已出报告”，企业可在“评价报告”中下载；如需修改，可在评价页重新开放后退回相应级别，再生成新版本。</p>
+      <p class="muted small mb-0" style="margin-top:12px">生成后相关评价变为“已出报告”，企业可在“评价报告”中下载和打印；如需修改，可在评价页重新开放后退回相应级别，再生成新版本。</p>
     </div>
     <div class="modal-foot">
       <button class="btn secondary" type="button" data-modal-close>取消</button>
@@ -128,15 +118,63 @@
 </div>
 {% endif %}
 
-{% if is_admin and not can_generate %}
-<div class="modal-backdrop" id="blocker-modal" role="dialog" aria-modal="true">
+{% if is_admin and pending_request %}
+<div class="modal-backdrop" id="approve-request-modal" role="dialog" aria-modal="true" aria-labelledby="approve-request-title">
   <div class="modal narrow">
-    <div class="modal-head"><h3>暂不能生成报告</h3><button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button></div>
-    <div class="modal-body">
-      <ul style="margin:0;padding-left:20px">{% for b in blockers %}<li>{{ b }}</li>{% endfor %}</ul>
-      <p class="muted small mb-0" style="margin-top:12px">生成条件：相关评价的目标等级及以下各级全部审核通过，且已填写评价组成员。</p>
+    <div class="modal-head"><h3 id="approve-request-title">审核通过导出申请</h3><button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button></div>
+    <div class="modal-body"><p class="mt-0 mb-0">确认通过「{{ project.name }}」的{{ report.title }}导出申请？系统将立即生成 <strong>V{{ next_version }}</strong> Word 报告，企业随即可以下载和打印。</p></div>
+    <div class="modal-foot">
+      <button class="btn secondary" type="button" data-modal-close>取消</button>
+      <form method="post" action="{% url 'reports:approve_request' pending_request.id %}">{% csrf_token %}<button class="btn primary" type="submit">通过并生成 V{{ next_version }}</button></form>
     </div>
-    <div class="modal-foot"><button class="btn secondary" type="button" data-modal-close>知道了</button></div>
+  </div>
+</div>
+<div class="modal-backdrop" id="reject-request-modal" role="dialog" aria-modal="true" aria-labelledby="reject-request-title">
+  <div class="modal">
+    <div class="modal-head"><h3 id="reject-request-title">驳回导出申请</h3><button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button></div>
+    <form method="post" action="{% url 'reports:reject_request' pending_request.id %}">
+      {% csrf_token %}
+      <div class="modal-body form-grid">
+        <div class="field">
+          <label class="field-label" for="reject-reason">驳回原因 *（企业可见）</label>
+          <textarea class="input" id="reject-reason" name="reason" maxlength="255" rows="3" required placeholder="例如：1.2 项目概况中的主要技术指标与任务书不一致，请修改后重新申请。"></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn secondary" type="button" data-modal-close>取消</button>
+        <button class="btn primary" type="submit">确认驳回</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if is_owner and can_request %}
+<div class="modal-backdrop" id="request-modal" role="dialog" aria-modal="true" aria-labelledby="request-title">
+  <div class="modal">
+    <div class="modal-head"><h3 id="request-title">申请报告导出</h3><button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button></div>
+    <form method="post" action="{% url 'reports:request_export' project.id %}">
+      {% csrf_token %}
+      <input type="hidden" name="type" value="{{ report_type }}">
+      <div class="modal-body">
+        <table class="data kv">
+          <tbody>
+            <tr><th>报告类型</th><td>{{ report.title }}</td></tr>
+            {% for part in report.parts %}<tr><th>{{ part.sys.name }}</th><td>目标 {{ part.sys.abbr }} {{ part.target }} · 已审核通过至 {{ part.sys.abbr }} {{ part.achieved }}</td></tr>{% endfor %}
+            {% for label, members in report.team %}<tr><th>{{ label }}</th><td>{% if members %}{{ members|length }} 人{% else %}<span class="muted">由评价机构填写</span>{% endif %}</td></tr>{% endfor %}
+          </tbody>
+        </table>
+        <p class="small" style="margin-top:12px">评价机构审核通过后可下载正式报告。</p>
+        <label class="check-line">
+          <input type="checkbox" name="confirm" value="1" required>
+          <span>我已核对报告预览中的项目概况和自评估工作组信息，确认无误。</span>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn secondary" type="button" data-modal-close>再检查一下</button>
+        <button class="btn primary" type="submit">提交导出申请</button>
+      </div>
+    </form>
   </div>
 </div>
 {% endif %}
@@ -153,7 +191,7 @@
         <div class="field">
           <label class="field-label" for="{{ info_form.report_no.id_for_label }}">报告编号（基础号）</label>
           {{ info_form.report_no }}
-          <div class="hint">各类报告自动追加后缀：-TRL（技术就绪度）、-MRL（制造成熟度）、-ZH（综合）</div>
+          <div class="hint">{% if mrl_enabled %}各类报告自动追加后缀：-TRL（技术就绪度）、-MRL（制造成熟度）、-ZH（综合）{% else %}报告自动追加后缀 -TRL{% endif %}</div>
         </div>
         {% endif %}
         <div class="field">
@@ -161,30 +199,21 @@
           {{ info_form.overview_text }}
         </div>
         {% if is_admin %}
-          {% for a in project.assessments.all %}
+          {% for a in assessments %}{% if a.system == 'trl' or mrl_enabled %}
           <div class="field">
             <label class="field-label" for="summary-{{ a.system }}">{{ a.sys.name }}评价 · 综述（评价机构填写）</label>
             <textarea class="input" id="summary-{{ a.system }}" name="summary_{{ a.system }}" rows="4">{{ a.summary_text }}</textarea>
           </div>
-          {% endfor %}
-          <div class="field">
-            <label class="field-label">2.3 评价组成员 *（生成报告前必须填写，角色、姓名必填）</label>
-            {{ team_formset.management_form }}
-            <div class="table-wrap">
-              <table class="data team-table">
-                <thead><tr><th style="width:90px">角色</th><th style="width:100px">姓名</th><th style="width:130px">职称</th><th>专业及特长</th><th>工作单位</th><th class="num" style="width:56px">删除</th></tr></thead>
-                <tbody>
-                  {% for f in team_formset %}
-                  <tr>
-                    <td>{{ f.id }}{{ f.role }}</td><td>{{ f.name }}</td><td>{{ f.title }}</td><td>{{ f.specialty }}</td><td>{{ f.org }}</td>
-                    <td class="num">{% if f.instance.pk %}{{ f.DELETE }}{% endif %}</td>
-                  </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            </div>
-            <div class="hint">空白行不会保存；需要更多行时，保存后会自动补充两行空白。</div>
-          </div>
+          {% endif %}{% endfor %}
+        {% endif %}
+        {% include "reports/_team_formset.html" with formset=team_self title="2.3 评价人员 · 自评估工作组" note="由企业填写，申请报告导出前必须填写；角色、姓名必填。" %}
+        {% if is_admin %}
+        {% include "reports/_team_formset.html" with formset=team_third title="2.3 评价人员 · 第三方评价组" note="由评价机构填写，生成报告前必须填写；角色、姓名必填。" %}
+        {% elif third_members %}
+        <div class="field">
+          <label class="field-label">2.3 评价人员 · 第三方评价组（由评价机构填写）</label>
+          <div class="small muted">{% for m in third_members %}{{ m.role }} {{ m.name }}{% if not forloop.last %}、{% endif %}{% endfor %}</div>
+        </div>
         {% endif %}
       </div>
       <div class="modal-foot">

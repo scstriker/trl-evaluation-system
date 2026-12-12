@@ -6,14 +6,32 @@ requires-python = ">=3.11"
 dependencies = [
     "django>=5.0",
     "python-docx>=1.1",
+    "docxtpl>=0.20",
+    "openpyxl>=3.1",
+    "pywin32>=306; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
+server = [
+    "django>=5.2,<5.3",
+    "psycopg[binary]>=3.2,<4",
+    "gunicorn>=23,<27",
+    "whitenoise>=6.8,<7",
+    "pillow>=11",
+]
 dev = [
     "pytest>=8.0",
     "pytest-django>=4.8",
-    "openpyxl>=3.1",
+    "pillow>=10",
 ]
+# 单机桌面窗口（打包 exe 时使用）
+desktop = [
+    "pywebview>=5.0",
+    "pyinstaller>=6.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["apps*", "config*"]
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"

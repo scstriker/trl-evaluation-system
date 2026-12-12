@@ -1,0 +1,164 @@
+.assessment-overview .page-head { align-items: center; }
+.assessment-filters, .assessment-levels {
+  display: flex;
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.assessment-filters a, .level-link {
+  padding: 12px 20px;
+  border-bottom: 3px solid transparent;
+  color: var(--ink-muted);
+  font-size: 14px;
+  text-align: center;
+  white-space: nowrap;
+}
+.assessment-filters strong { margin-left: 4px; }
+.assessment-filters a:hover, .level-link:hover, .item-link:hover { background: var(--info-bg); text-decoration: none; }
+.assessment-filters a[aria-current], .level-link[aria-current] {
+  color: var(--brand-navy);
+  background: var(--info-bg);
+  border-color: var(--brand-navy);
+  font-weight: 700;
+}
+.assessment-filters a:focus-visible, .level-link:focus-visible, .item-link:focus-visible { outline-offset: -2px; }
+.assessment-overview .assessment-table { border: 1px solid var(--border); }
+.assessment-table.data :is(th,td) { padding: 16px; border-width: 0 0 1px; vertical-align: middle; }
+.assessment-table.data th { padding-block: 10px; }
+.assessment-table .project-name { width: 26%; overflow-wrap: anywhere; }
+.assessment-table .project-company { width: 15%; overflow-wrap: anywhere; }
+.assessment-table .project-actions, .project-target, .project-progress, .project-achieved { white-space: nowrap; }
+.project-target a { display: block; }
+.project-target .step-warning { font-size: 12px; }
+.project-progress progress { display: block; width: 100%; accent-color: var(--brand-navy); height: 10px; }
+.project-step { width: 23%; }
+.project-step, .project-progress { font-size: 13px; line-height: 20px; }
+.step-warning, .result-not_satisfied, .level-returned span { color: var(--warning); }
+.step-success, .result-satisfied, .level-passed span { color: var(--success); }
+.step-info, .level-submitted span, .level-expert_review span { color: var(--link); }
+.assessment-pages { display: flex; justify-content: center; gap: 24px; margin: 16px 0; font-size: 14px; }
+.mobile-label, .item-back { display: none; }
+#other-projects { margin-top: 24px; }
+
+.assessment-page .page-head, .assessment-page .project-tabs { margin-bottom: 12px; }
+.assessment-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  color: var(--ink-muted);
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.assessment-summary strong { margin-left: 4px; font-size: 16px; color: var(--brand-navy); }
+.assessment-summary > button { margin-left: auto; }
+.assessment-page .alert-stack:not(:has(.alert)) { display: none; }
+.assessment-levels, .assessment-entry, .assessment-items, #item-error, #other-projects {
+  scroll-margin-top: calc(var(--header-height) + 14px);
+}
+.level-link { flex: 0 0 auto; min-width: 102px; padding: 8px 16px; line-height: 21px; }
+.level-link span { display: block; font-size: 12px; font-weight: 400; }
+.assessment-level-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; margin: 18px 0 12px; }
+.assessment-level-title h2 { font-size: 17px; margin: 0; }
+.assessment-level-title span, .assessment-level-title p { margin: 0; font-size: 13px; color: var(--ink-muted); }
+.assessment-level-title span { margin-left: auto; }
+.assessment-workspace {
+  display: grid;
+  grid-template-columns: minmax(290px, 34%) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.assessment-items, .assessment-entry { background: var(--surface); border: 1px solid var(--border); }
+.assessment-items { position: sticky; top: calc(var(--header-height) + 12px); max-height: calc(100vh - var(--header-height) - 24px); overflow-y: auto; }
+.assessment-items h3 {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 10px 16px;
+  background: var(--surface-sunken);
+  color: var(--brand-navy);
+  font-size: 14px;
+}
+.assessment-items h3 span { font-weight: 400; color: var(--ink-muted); }
+.item-link {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  padding: 13px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.item-link[aria-current] { background: var(--info-bg); box-shadow: inset 4px 0 var(--brand-navy); }
+.item-link[aria-current] .item-name { color: var(--brand-navy); font-weight: 600; }
+.item-result, .item-link .step-warning { font-size: 12px; white-space: nowrap; }
+.result-unevaluated, .result-not_applicable { color: var(--ink-muted); }
+.assessment-entry { padding: 22px 24px; overflow-wrap: anywhere; }
+.assessment-entry:focus { outline: none; }
+.assessment-entry h3 { margin: 0; font-size: 17px; line-height: 26px; }
+.item-reference { margin: 8px 0 18px; color: var(--ink-muted); font-size: 14px; }
+.item-reference strong { margin-right: 8px; }
+.item-decisions { margin: 0; padding: 0; border: none; min-width: 0; }
+.item-decisions legend { margin-bottom: 6px; padding: 0; font-weight: 600; font-size: 13px; }
+.item-decisions .choice-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.item-decisions .choice-card { text-align: center; padding: 8px 0; }
+.assessment-entry textarea { display: block; }
+.item-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+#item-evidence { border-top: 1px solid var(--border); margin-top: 20px; }
+#item-evidence h4 { margin: 16px 0 10px; }
+#item-evidence .evd-item { flex-wrap: wrap; gap: 6px; }
+.evidence-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+.evd-list:has(.evd-item) + .evidence-form { margin-top: 16px; }
+.evidence-form input[type=file] { width: 100%; height: 40px; padding: 8px; border: 1px solid var(--border-strong); }
+.evidence-message:not(:empty) { margin-top: 8px; font-size: 14px; color: var(--success); }
+.evidence-message.failed:not(:empty) { color: var(--danger); }
+.item-history { margin-top: 20px; font-size: 14px; }
+.item-history summary { color: var(--link); cursor: pointer; }
+
+@media (max-width: 1080px) {
+  .assessment-table.data :is(th,td) { padding-inline: 8px; }
+  .evidence-form { grid-template-columns: 1fr auto; }
+  .evidence-form .field:first-of-type { grid-column: 1/-1; min-width: 0; }
+}
+@media (max-width: 900px) {
+  .assessment-overview, .assessment-page { --header-height: 90px; }
+  .assessment-page .page-head { gap: 4px; }
+  .assessment-page .page-head h1, .assessment-overview .page-head h1 { font-size: 20px; line-height: 28px; overflow-wrap: anywhere; }
+  .assessment-filters { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .assessment-filters a { padding: 8px 0; font-size: 13px; }
+  .assessment-table.data { display: block; border: 0; background: transparent; }
+  .assessment-table thead { display: none; }
+  .assessment-table tbody { display: grid; gap: 12px; padding-top: 12px; }
+  .assessment-table tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    padding: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .assessment-table.data td { grid-column: 1/-1; width: auto; padding: 0; border: none; }
+  .assessment-table.data :is(.project-target, .project-achieved) { grid-column: auto; }
+  .mobile-label { display: inline; color: var(--ink-muted); font-size: 13px; margin-right: 4px; }
+  .project-target a { display: inline; margin-left: 4px; }
+  .project-progress { display: flex; gap: 8px; align-items: center; }
+  .project-progress progress { flex: 1; width: auto; min-width: 0; }
+  .assessment-table.data .project-actions { padding-top: 10px; border-top: 1px solid var(--border); }
+  .assessment-workspace { display: block; }
+  .assessment-items { position: static; max-height: none; }
+  .assessment-workspace:not(.show-detail) .assessment-entry, .show-detail .assessment-items { display: none; }
+  .assessment-entry { padding: 16px; }
+  .item-back { display: inline-block; margin: 0 0 12px; font-size: 14px; }
+  .item-actions .btn { flex-grow: 1; padding-inline: 12px; font-size: 14px; }
+  .assessment-summary { gap: 4px 14px; }
+  .level-link { min-width: 88px; padding-inline: 8px; }
+  .assessment-level-title span { margin-left: 0; }
+  .assessment-page .card .card-body, .assessment-page .card .card-head { padding: 14px; }
+}
