@@ -1,5 +1,6 @@
 {# 项目页头 + 页签：需要 project / tabs（已开展的评价类别集合）/ tab（当前页签：trl|mrl|report） #}
 {% load ui %}
+{% with deletable=request.user|can_delete_project:project %}
 <div class="page-head">
   <div>
     <h1>{{ project.name }}</h1>
@@ -12,7 +13,7 @@
     </div>
   </div>
   <div class="actions">
-    {% if request.user|can_delete_project:project %}
+    {% if deletable %}
     <button class="btn ghost sm" type="button" data-modal-open="project-delete-modal">
       <svg class="icon sm" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
       删除项目
@@ -27,7 +28,7 @@
   <a href="{% url 'reports:report_preview' project.id %}" {% if tab == 'report' %}aria-current="page"{% endif %}>评价报告</a>
 </nav>
 
-{% if request.user|can_delete_project:project %}
+{% if deletable %}
 <div class="modal-backdrop" id="project-delete-modal" role="dialog" aria-modal="true" aria-labelledby="project-delete-title">
   <div class="modal narrow">
     <div class="modal-head"><h3 id="project-delete-title">删除评价项目</h3><button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button></div>
@@ -54,3 +55,4 @@
   </div>
 </div>
 {% endif %}
+{% endwith %}

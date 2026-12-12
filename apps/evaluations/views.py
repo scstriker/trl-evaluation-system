@@ -1,6 +1,9 @@
+from pathlib import Path
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -20,8 +23,10 @@ from apps.accounts.permissions import (
 from apps.audit.models import AuditLog
 from apps.evaluations import services
 from apps.evaluations.forms import ProjectForm
+from apps.evaluations.listing import listing_context
 from apps.evaluations.models import Assessment, CheckItem, EvaluationProject, LevelReview, TargetChangeRequest
 from apps.reviews import services as review_services
+from apps.reviews.models import ReviewRound
 from apps.rules.models import LevelDefinition
 from apps.rules.systems import MRL, TRL, get_system
 
@@ -30,14 +35,8 @@ def _errors(exc):
     return "；".join(getattr(exc, "messages", [str(exc)]))
 
 
-def _assessment_url(project_id, system, level=None, item=None):
-    url = reverse("evaluations:assessment_detail", args=[project_id, system])
-    params = []
-    if level:
-        params.append(f"level={level}")
-    if item:
-        params.append(f"item={item}")
-    return f"{url}?{'&'.join(params)}" if params else url
+def _assessment_url(project_id, system):
+    return reverse("evaluations:assessment_detail", args=[project_id, system])
 
 
 def _ensure_system_enabled(system):
@@ -68,60 +67,14 @@ def assessment_list(request, system):
         return redirect("evaluations:trl_list")
     sys = get_system(system)
     admin = is_admin(request.user)
-    projects = visible_projects(request.user).select_related("owner__enterprise").prefetch_related("assessments")
-
-    rows, without = [], []
-    counters = {"total": 0, "draft": 0, "submitted": 0, "returned": 0, "ready": 0, "reported": 0}
-    for project in projects:
-        assessment = project.get_assessment(system)
-        if assessment is None:
-            without.append(project)
-            continue
-        reviews = services.get_reviews(assessment)
-        achieved = services.get_achieved_level(assessment, reviews)
-        submitted = services.get_submitted_levels(assessment, reviews)
-        returned = services.get_returned_levels(assessment, reviews)
-        pending_target = services.get_pending_target_request(assessment)
-        step_text, step_tone = services.next_step(assessment, admin)
-        counters["total"] += 1
-        if admin and pending_target:
-            bucket = "submitted"
-        elif assessment.status == Assessment.STATUS_REPORTED:
-            bucket = "reported"
-        elif achieved >= assessment.target_level:
-            bucket = "ready"
-        elif submitted:
-            bucket = "submitted"
-        elif returned:
-            bucket = "returned"
-        else:
-            bucket = "draft"
-        counters[bucket] += 1
-        rows.append(
-            {
-                "project": project,
-                "assessment": assessment,
-                "stats": services.get_scope_stats(assessment),
-                "achieved": achieved,
-                "bucket": bucket,
-                "step_text": step_text,
-                "step_tone": step_tone,
-                "pending_target": pending_target,
-            }
-        )
-
-    # 需要当前用户处理的排在最前：管理员看待审核，企业看被退回
-    first_bucket = "submitted" if admin else "returned"
-    rows.sort(key=lambda row: (row["bucket"] != first_bucket, row["bucket"] == "reported"))
+    listing = listing_context(visible_projects(request.user), system, admin, request.GET)
 
     return render(
         request,
         "evaluations/assessment_list.html",
         {
             "sys": sys,
-            "rows": rows,
-            "without": without,
-            "counters": counters,
+            **listing,
             "can_create": can_create_project(request.user),
             "rules_ready": services.rules_available(system),
             "recycle_count": EvaluationProject.all_objects.filter(deleted_at__isnull=False).count() if admin else 0,
@@ -206,7 +159,7 @@ def add_assessment_view(request, project_id, system):
 # ---------------------------------------------------------------------------
 
 
-def _default_level(assessment, states, admin):
+def _default_level(assessment, states, admin, achieved):
     if admin:
         wanted_states = (LevelReview.STATUS_SUBMITTED, services.STATE_EXPERT_REVIEW)
     else:
@@ -215,18 +168,71 @@ def _default_level(assessment, states, admin):
         for state in states:
             if state["state"] == wanted:
                 return state["level"]
-    return max(1, min(assessment.target_level, services.get_achieved_level(assessment) or 1))
+    return max(1, min(assessment.target_level, achieved))
+
+
+def _item_workspace(assessment, state, editable, feedback, requested_id):
+    items = list(
+        assessment.items.filter(level=state["level"])
+        .only("assessment_id", "name", "result", "track")
+        .annotate(has_comment=~Q(review_comment=""))
+        .order_by("order_index")
+    )
+    if not items:
+        return {"groups": []}
+    locked = set()
+    if editable and state["review"] and state["review"].source == LevelReview.SOURCE_EXPERT:
+        locked = review_services.expert_locked_item_ids(assessment)
+    for item in items:
+        item.can_edit = editable and item.pk not in locked
+        item.expert_feedback = feedback.get(item.pk)
+    selected = next((item for item in items if str(item.pk) == requested_id), None)
+    show_detail = selected is not None
+    if not selected:
+        preferred = [
+            item for item in items if item.can_edit and (item.expert_feedback or item.has_comment)
+        ]
+        preferred.extend(item for item in items if item.can_edit and item.result == CheckItem.RESULT_UNEVALUATED)
+        selected = preferred[0] if preferred else items[0]
+    groups = []
+    for track, label in CheckItem.TRACK_CHOICES:
+        group_items = [item for item in items if item.track == track]
+        if group_items:
+            title = "本级细则" if track == CheckItem.TRACK_GENERAL else f"{label}细则"
+            groups.append({"title": title, "items": group_items})
+
+    detail = assessment.items.select_related("evaluated_by__enterprise").get(pk=selected.pk)
+    detail.expert_feedback = selected.expert_feedback
+    detail.history = AuditLog.objects.filter(
+        project_id=assessment.project_id, model_name="CheckItem", object_id=str(detail.pk)
+    ).select_related("actor__enterprise")[:300]
+    evidence = list(detail.evidence_files.filter(is_deleted=False))
+    for document in evidence:
+        document.extension = Path(document.original_filename).suffix[1:].upper()
+    return {
+        "groups": groups,
+        "item": detail,
+        "item_editable": selected.can_edit,
+        "show_detail": show_detail,
+        "has_next": any(item.can_edit for item in items[items.index(selected) + 1:]),
+        "documents": evidence,
+    }
 
 
 @login_required
 def assessment_detail(request, project_id, system):
+    return _render_assessment(request, project_id, system)
+
+
+def _render_assessment(request, project_id, system, invalid_item=None, form_error=""):
     _ensure_system_enabled(system)
     project = get_visible_project_or_404(request.user, project_id)
     sys = get_system(system)
     admin = is_admin(request.user)
     owner = is_project_owner(request.user, project)
-    assessment = project.get_assessment(system)
-    tabs = {a.system for a in project.assessments.all()}
+    assessments = {entry.system: entry for entry in project.assessments.all()}
+    assessment = assessments.get(system)
+    tabs = set(assessments)
 
     base = {"project": project, "sys": sys, "tabs": tabs, "active_nav": system, "is_owner": owner}
     if assessment is None:
@@ -242,38 +248,18 @@ def assessment_detail(request, project_id, system):
     achieved = services.get_achieved_level(assessment, reviews)
 
     try:
-        view_level = int(request.GET.get("level") or _default_level(assessment, states, admin))
+        requested_level = invalid_item.level if invalid_item else request.GET.get("level")
+        view_level = int(requested_level or _default_level(assessment, states, admin, achieved))
     except (TypeError, ValueError):
         view_level = 1
     view_level = max(1, min(assessment.target_level, view_level))
     current_state = states[view_level - 1]
 
-    items = list(
-        assessment.items.filter(level=view_level)
-        .prefetch_related("evidence_files__uploaded_by__enterprise")
-        .select_related("evaluated_by__enterprise")
-        .order_by("track", "seq")
-    )
-    logs_by_item = {}
-    for log in AuditLog.objects.filter(
-        model_name="CheckItem", object_id__in=[str(item.id) for item in items]
-    ).select_related("actor__enterprise")[:300]:
-        logs_by_item.setdefault(log.object_id, []).append(log)
     level_editable = owner and services.is_level_editable(assessment, view_level, reviews)
-    locked_ids = review_services.expert_locked_item_ids(assessment) if level_editable else set()
-    feedback = review_services.item_feedback_map(assessment)
-    for item in items:
-        item.history = logs_by_item.get(str(item.id), [])
-        # 因专家评审退回的级别，只开放未通过专家评审的条目
-        item.can_edit = level_editable and item.id not in locked_ids
-        item.expert_feedback = feedback.get(item.id)
-
-    groups = []
-    for track, label in CheckItem.TRACK_CHOICES:
-        group_items = [item for item in items if item.track == track]
-        if group_items:
-            title = f"{label}细则（{len(group_items)} 条）" if track != CheckItem.TRACK_GENERAL else f"本级细则（{len(group_items)} 条）"
-            groups.append({"title": title, "items": group_items})
+    expert_panel = review_services.panel_context(assessment, request.user, admin, owner)
+    feedback = {entry.check_item_id: entry for entry in expert_panel["fails"]}
+    requested_id = str(invalid_item.pk) if invalid_item else request.GET.get("item")
+    workspace = _item_workspace(assessment, current_state, level_editable, feedback, requested_id)
 
     submitted_levels = services.get_submitted_levels(assessment, reviews)
     returned_groups = {}
@@ -298,10 +284,11 @@ def assessment_detail(request, project_id, system):
             for level in services.get_returnable_levels(assessment, reviews)
         ]
 
-    item_editable = level_editable
     admin_can_edit_text = admin and services.can_admin_edit_text(assessment, view_level, reviews)
-    pending_target = services.get_pending_target_request(assessment)
-    last_target = services.get_last_target_request(assessment)
+    last_target = services.get_last_target_request(assessment) if owner else None
+    pending_target = services.get_pending_target_request(assessment) if admin else None
+    if last_target and last_target.status == TargetChangeRequest.STATUS_PENDING:
+        pending_target = last_target
     open_modal = "target-modal" if owner and request.GET.get("adjust") and not pending_target else ""
     can_comment = (
         admin
@@ -309,7 +296,6 @@ def assessment_detail(request, project_id, system):
         and current_state["state"] in (LevelReview.STATUS_SUBMITTED, LevelReview.STATUS_RETURNED)
     )
 
-    expert_panel = review_services.panel_context(assessment, request.user, admin, owner)
     review_round = expert_panel["round"]
     show_returned_alert = bool(
         owner
@@ -325,12 +311,13 @@ def assessment_detail(request, project_id, system):
             "assessment": assessment,
             "states": states,
             "achieved": achieved,
-            "scope": services.get_scope_stats(assessment),
+            "scope": services.get_scope_stats(assessment, counts),
             "view_level": view_level,
             "current_state": current_state,
             "level_def": LevelDefinition.objects.filter(system=system, level=view_level).first(),
-            "groups": groups,
-            "item_editable": item_editable,
+            **workspace,
+            "form_error": form_error,
+            "values": request.POST if invalid_item else workspace.get("item"),
             "can_comment": can_comment,
             "is_admin": admin,
             "submitted_levels": submitted_levels,
@@ -348,8 +335,7 @@ def assessment_detail(request, project_id, system):
             "ready_for_report": services.ready_for_report(assessment, reviews),
             "expert_panel": expert_panel,
             "show_returned_alert": show_returned_alert,
-            "expert_round": review_services.open_round(assessment),
-            "reopen_item": request.GET.get("item", ""),
+            "expert_round": review_round if review_round and review_round.status in ReviewRound.LOCKED_STATUSES else None,
             "open_modal": open_modal,
             "admin_can_edit_text": admin_can_edit_text,
             "pending_target": pending_target,
@@ -378,11 +364,18 @@ def item_evaluate(request, item_id):
     item = _get_item_or_404(request, item_id)
     try:
         services.evaluate_check_item(item, request.user, request.POST)
-        messages.success(request, f"条目 {item.code} 的自评已保存。")
-    except (ValidationError, PermissionDenied) as exc:
+    except ValidationError as exc:
+        return _render_assessment(request, item.assessment.project_id, item.assessment.system, item, _errors(exc))
+    except PermissionDenied as exc:
         messages.error(request, _errors(exc))
-        return redirect(_assessment_url(item.assessment.project_id, item.assessment.system, item.level, item.id))
-    return redirect(_assessment_url(item.assessment.project_id, item.assessment.system, item.level))
+        return redirect(services.assessment_link(item.assessment, item.level, item.id))
+    messages.success(request, "自评已保存。")
+    destination = item.id
+    if request.POST.get("action") == "next":
+        following = item.assessment.items.filter(level=item.level, order_index__gt=item.order_index)
+        locked = review_services.expert_locked_item_ids(item.assessment)
+        destination = following.exclude(pk__in=locked).order_by("order_index").values_list("pk", flat=True).first() or item.id
+    return redirect(services.assessment_link(item.assessment, item.level, destination))
 
 
 @login_required
@@ -394,7 +387,7 @@ def item_review_comment(request, item_id):
         messages.success(request, f"条目 {item.code} 的审核意见已保存，退回后企业可在该条目看到。")
     except (ValidationError, PermissionDenied) as exc:
         messages.error(request, _errors(exc))
-    return redirect(_assessment_url(item.assessment.project_id, item.assessment.system, item.level))
+    return redirect(services.assessment_link(item.assessment, item.level, item.id))
 
 
 # ---------------------------------------------------------------------------
@@ -472,8 +465,7 @@ def item_admin_edit(request, item_id):
         messages.success(request, f"条目 {item.code} 的满足情况说明与评价支撑信息已更新，修改已留痕。")
     except (ValidationError, PermissionDenied) as exc:
         messages.error(request, _errors(exc))
-        return redirect(_assessment_url(item.assessment.project_id, item.assessment.system, item.level, item.id))
-    return redirect(_assessment_url(item.assessment.project_id, item.assessment.system, item.level))
+    return redirect(services.assessment_link(item.assessment, item.level, item.id))
 
 
 # ---------------------------------------------------------------------------
