@@ -1,0 +1,55 @@
+<article class="decision" id="ri-{{ ri.id }}">
+  <div class="decision-header">
+    <span class="mono">{{ ri.check_item.code }}</span>
+    <span class="small muted">企业自评 {% if ri.snap_result == 'satisfied' %}满足{% elif ri.snap_result == 'not_satisfied' %}不满足{% elif ri.snap_result == 'not_applicable' %}不适用{% else %}未填写{% endif %} · 佐证 {{ ri.snap_evidence|length }} 份</span>
+    {% if ruling and not row.editing %}
+    <a class="btn secondary sm" href="?show={{ show|urlencode }}&amp;edit={{ ri.id }}#ri-{{ ri.id }}">{% if ri.final_result %}修改裁定{% else %}单独裁定{% endif %}</a>
+    {% endif %}
+  </div>
+  <h3>{{ ri.check_item.name }}</h3>
+  {% if row.editing and ri.check_item.evidence %}<p class="small muted">评价支撑信息参考 · {{ ri.check_item.evidence }}</p>{% endif %}
+  <div class="decision-opinions">
+    {% for assignment, opinion in row.opinions %}
+    <section>
+      <div class="decision-expert">
+        <strong>{{ assignment.expert.expert_profile.name }}</strong>
+        <span class="tag {% if opinion.verdict == 'pass' %}success{% else %}warning{% endif %}">{{ opinion.get_verdict_display }}</span>
+      </div>
+      {% if opinion.suggestion %}<p class="prewrap"><span class="muted">满足情况评价</span> {{ opinion.suggestion }}</p>{% endif %}
+      {% if opinion.comment %}<p class="prewrap"><span class="muted">支撑材料评价</span> {{ opinion.comment }}</p>{% endif %}
+    </section>
+    {% endfor %}
+  </div>
+  {% if row.editing %}
+  <form method="post" action="{% url 'reviews:rule' ri.id %}" class="decision-form" data-consensus="{{ row.consensus }}" data-dirty-guard>
+    {% csrf_token %}
+    <input type="hidden" name="show" value="{{ show }}">
+    <fieldset class="review-verdict">
+      <legend>终审结论</legend>
+      <div class="choice-grid">
+        <label class="choice-card"><input type="radio" name="result" value="pass" required {% if ri.final_result == 'pass' or not ri.final_result and row.consensus == 'pass' %}checked{% endif %}><span class="t">通过</span></label>
+        <label class="choice-card"><input type="radio" name="result" value="fail" required {% if ri.final_result == 'fail' or not ri.final_result and row.consensus == 'fail' %}checked{% endif %}><span class="t">不通过</span></label>
+      </div>
+    </fieldset>
+    <div class="field">
+      <label class="field-label" for="reason-{{ ri.id }}">裁定理由（仅评价机构可见）</label>
+      <textarea class="input" id="reason-{{ ri.id }}" name="reason" rows="2" {% if not row.consensus %}required{% endif %} placeholder="{% if row.consensus %}更改专家一致结论时必填{% else %}专家意见不一致，请说明裁定依据{% endif %}">{{ ri.ruling_reason }}</textarea>
+    </div>
+    <div class="field decision-feedback">
+      <label class="field-label" for="feedback-{{ ri.id }}">整改要求（不通过时必填，企业可见）</label>
+      <textarea class="input" id="feedback-{{ ri.id }}" name="feedback" rows="2" placeholder="请写明需补充或修改的内容，略去专家姓名">{{ ri.feedback }}</textarea>
+    </div>
+    <div class="decision-actions">
+      {% if ri.final_result or row.consensus %}<a href="?show={{ show|urlencode }}#ri-{{ ri.id }}">取消</a>{% endif %}
+      <button class="btn primary" type="submit">保存终审</button>
+    </div>
+  </form>
+  {% elif ri.final_result %}
+  <div class="decision-outcome">
+    <strong>终审 {{ ri.get_final_result_display }}</strong>
+    <span class="small muted">{{ ri.get_final_basis_display }}</span>
+    {% if ri.ruling_reason %}<p class="prewrap">裁定理由 · {{ ri.ruling_reason }}</p>{% endif %}
+    {% if ri.feedback %}<p class="prewrap">整改要求 · {{ ri.feedback }}</p>{% elif ri.final_result == 'fail' %}<span class="tag warning">缺整改要求</span>{% endif %}
+  </div>
+  {% endif %}
+</article>

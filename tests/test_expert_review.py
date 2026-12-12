@@ -379,6 +379,74 @@ def test_declined_expert_cannot_view_materials(client, enterprise, admin_user, e
     assert "你已拒绝该任务" in page
     assert 'field-label">企业自评' not in page
     assert client.get(f"/reviews/tasks/{a1.id}/evidence/{evidence_id}/").status_code == 404
+    assert client.get(f"/reviews/tasks/{a1.id}/evidence/{evidence_id}/?preview=1").status_code == 404
+
+
+def test_task_preview_is_scoped_and_checks_format(client, enterprise, admin_user, experts):
+    _, assessment = expert_project(enterprise, submit=False)
+    item = assessment.items.order_by("order_index").first()
+    png = SimpleUploadedFile("检测结果.PNG", b"\x89PNG\r\n\x1a\nimage", content_type="application/octet-stream")
+    picture = upload_evidence_file(item, enterprise, png)
+    fake = upload_evidence_file(item, enterprise, SimpleUploadedFile("fake.pdf", b"<html>fake</html>"))
+    archive = upload_evidence_file(item, enterprise, SimpleUploadedFile("data.zip", b"PK"))
+    eval_services.submit_levels(assessment, enterprise, 3)
+    review_round = services.start_expert_review(assessment, admin_user)
+    services.assign_experts(review_round, admin_user, [expert.pk for expert in experts[:3]])
+    task = review_round.assignments.get(slot=1)
+    base = f"/reviews/tasks/{task.id}/"
+    preview = f"{base}evidence/{picture.id}/?preview=1"
+    client.force_login(task.expert)
+    assert client.get(preview).status_code == 404
+    services.respond_assignment(task, task.expert, True, pledge=True)
+    page = client.get(base).content.decode()
+    assert preview in page and "<iframe" not in page
+    assert f"{archive.id}/?preview=1" not in page
+    for evidence in (archive, fake):
+        url = f"{base}evidence/{evidence.id}/"
+        assert client.get(url + "?preview=1").status_code == 415
+        assert client.get(url)["Content-Disposition"].startswith("attachment")
+    response = client.get(preview)
+    assert response["Content-Type"] == "image/png"
+    assert response["X-Frame-Options"] == "SAMEORIGIN"
+    assert response["X-Content-Type-Options"] == "nosniff"
+    assert "no-store" in response["Cache-Control"]
+    assert response["Content-Disposition"].startswith("inline")
+    assert b"".join(response.streaming_content).startswith(b"\x89PNG")
+    client.force_login(experts[1])
+    assert client.get(preview).status_code == 404
+
+
+def test_round_prioritizes_split_and_incomplete_rulings(client, enterprise, admin_user, experts):
+    _, _, review_round, split, unanimous = _ruled_round(enterprise, admin_user, experts)
+    client.force_login(admin_user)
+    url = f"/reviews/rounds/{review_round.id}/"
+    page = client.get(url).content.decode()
+    assert page.index('data-group="split" open') < page.index('data-group="consensus"')
+    assert 'data-group="consensus" open' not in page
+    assert page.count('class="decision-form"') == 1
+    assert f'action="/reviews/round-items/{review_round.items.get(check_item=split).pk}/rule/"' in page
+    assert not review_round.items.exclude(final_result="").exists()
+
+    client.post(url + "confirm-unanimous/")
+    assert review_round.items.get(check_item=split).final_result == ""
+    services.rule_item(review_round.items.get(check_item=split), admin_user, "pass", reason="补充检测结果符合要求")
+    page = client.get(url).content.decode()
+    assert 'data-group="feedback" open' in page
+    assert f'action="/reviews/round-items/{review_round.items.get(check_item=unanimous).pk}/rule/"' in page
+    assert f"{MARK}建议补充</textarea>" not in page
+
+
+def test_unanimous_round_needs_explicit_confirmation(client, enterprise, admin_user, experts):
+    _, _, review_round = start_review(enterprise, admin_user, experts)
+    for task in review_round.assignments.all():
+        opine(task)
+    client.force_login(admin_user)
+    url = f"/reviews/rounds/{review_round.id}/"
+    page = client.get(url).content.decode()
+    assert 'data-group="consensus" open' in page and 'data-group="split"' not in page
+    assert not review_round.items.exclude(final_result="").exists()
+    client.post(url + "confirm-unanimous/")
+    assert not review_round.items.exclude(final_result="pass").exists()
 
 
 def test_rectify_lock_resubmit_and_rereview(enterprise, admin_user, experts):
@@ -488,9 +556,13 @@ def test_single_blind(client, enterprise, other_enterprise, admin_user, experts)
     # 专家只能下载本轮留档中的佐证
     evidence_id = review_round.items.exclude(snap_evidence=[]).first().snap_evidence[0]["id"]
     assert client.get(f"/reviews/tasks/{a2.id}/evidence/{evidence_id}/").status_code == 200
+    preview = client.get(f"/reviews/tasks/{a2.id}/evidence/{evidence_id}/?preview=1")
+    assert preview["Content-Type"] == "application/pdf"
+    assert b"".join(preview.streaming_content).startswith(b"%PDF-")
     other_project = make_project(other_enterprise, targets={TRL: 1})
     other_evidence = upload_evidence_file(other_project.get_assessment(TRL).items.first(), other_enterprise, _pdf())
     assert client.get(f"/reviews/tasks/{a2.id}/evidence/{other_evidence.id}/").status_code == 404
+    assert client.get(f"/reviews/tasks/{a2.id}/evidence/{other_evidence.id}/?preview=1").status_code == 404
 
     opine(a2, extra="乙")
     opine(a3, fail_codes=[items[0].check_item.code], extra="丙")

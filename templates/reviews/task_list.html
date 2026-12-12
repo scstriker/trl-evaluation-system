@@ -1,23 +1,28 @@
 {% extends "base.html" %}
 {% block title %}评审任务{% endblock %}
-{% block header_title %}评审任务{% endblock %}
+{% block extra_head %}
+{% load static %}
+<link rel="stylesheet" href="{% static 'css/review-workspace.css' %}">
+{% endblock %}
 
 {% block content %}
-<div class="page page-wide">
+<div class="page page-wide task-list">
   <div class="page-head">
     <div>
       <h1>评审任务</h1>
-      <div class="sub">评价机构分配给你的专家评审任务。接受任务前请阅读保密与回避承诺；与被评企业有利害关系的，请拒绝并说明原因。你的意见只有评价机构能看到，其他专家和被评企业都看不到。</div>
+      <div class="sub">待处理 {{ expert_open_tasks }} 项 · 共 {{ assignments.paginator.count }} 项</div>
     </div>
-  </div>
-
-  <div class="kpi-row">
-    <div class="kpi {% if pending %}hi{% endif %}"><span class="l">待处理</span><span class="v">{{ pending|length }}<small>项</small></span><span class="d">待接受或评审中</span></div>
-    <div class="kpi"><span class="l">全部任务</span><span class="v">{{ assignments|length }}<small>项</small></span><span class="d">含已提交、已拒绝的任务</span></div>
+    {% if expert_open_tasks %}<span class="small muted">与被评企业有利害关系时，请拒绝任务并说明原因。</span>{% endif %}
   </div>
 
   <div class="card">
-    <div class="card-head"><h2>任务列表</h2></div>
+    {% if assignments.has_other_pages %}
+    <nav class="task-pager" aria-label="任务分页">
+      {% if assignments.has_previous %}<a href="?page={{ assignments.previous_page_number }}">上一页</a>{% endif %}
+      <span>第 {{ assignments.number }} / {{ assignments.paginator.num_pages }} 页</span>
+      {% if assignments.has_next %}<a href="?page={{ assignments.next_page_number }}">下一页</a>{% endif %}
+    </nav>
+    {% endif %}
     {% if assignments %}
     <div class="table-wrap">
       <table class="data">
@@ -56,7 +61,7 @@
       </table>
     </div>
     {% else %}
-    <div class="empty-state"><div class="big">暂无评审任务</div><p>评价机构分配任务后，会通过站内私信通知你，任务也会出现在这里。</p></div>
+    <div class="empty-state">暂无评审任务</div>
     {% endif %}
   </div>
 </div>

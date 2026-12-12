@@ -1,9 +1,14 @@
+from pathlib import Path
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.http import FileResponse, Http404
+from django.core.paginator import Paginator
+from django.db.models import Case, Count, When
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
 from apps.accounts.models import SystemConfig
@@ -126,22 +131,61 @@ def board(request):
     return render(request, "reviews/board.html", {"sections": sections, "active_nav": "reviews"})
 
 
+def _decision_groups(submitted, rows, ruling, editing):
+    if not submitted:
+        return []
+    labels = {
+        "split": "分歧待裁定",
+        "feedback": "待补整改要求",
+        "consensus": "专家意见一致",
+        "decided": "已裁定",
+        "submitted": "已提交意见",
+    }
+    groups = {key: [] for key in labels}
+    for row in rows:
+        item = row["item"]
+        if not ruling:
+            group = "submitted"
+        elif item.final_result == RoundItem.RESULT_FAIL and not item.feedback:
+            group = "feedback"
+        elif item.final_result:
+            group = "decided"
+        elif row["consensus"]:
+            group = "consensus"
+        else:
+            group = "split"
+        row["opinions"] = list(zip(submitted, row["cells"]))
+        groups[group].append(row)
+
+    visible = [{"key": key, "label": labels[key], "rows": group} for key, group in groups.items() if group]
+    if not visible:
+        return []
+    visible[0]["open"] = visible[0]["key"] != "decided"
+    if ruling:
+        active = next((row for row in rows if str(row["item"].pk) == editing), None)
+        if active is None and visible[0]["key"] in ("split", "feedback"):
+            active = visible[0]["rows"][0]
+        if active:
+            active["editing"] = True
+            for group in visible:
+                group["open"] = active in group["rows"]
+    return visible
+
+
 @admin_required
 def round_detail(request, round_id):
     review_round = _get_round_or_404(round_id)
     assessment = review_round.assessment
     project = assessment.project
     show = request.GET.get("show", "")
+    ruling = review_round.status == ReviewRound.STATUS_RULING
     submitted, rows = services.opinion_matrix(review_round)
-    for row in rows:
-        # 整改要求仅由管理员编写；专家建议仅在上表供参考，不自动写入企业可见内容
-        row["draft"] = row["item"].feedback or ""
     stats = {
         "total": len(rows),
         "split": sum(1 for r in rows if r["split"]),
         "unruled": sum(1 for r in rows if not r["item"].final_result),
         "fail": sum(1 for r in rows if r["item"].final_result == RoundItem.RESULT_FAIL),
-        "unanimous_pending": sum(1 for r in rows if r["consensus"] and not r["item"].final_result),
+        "unanimous_failures": sum(1 for row in rows if row["consensus"] == RoundItem.RESULT_FAIL and not row["item"].final_result),
         "missing_feedback": sum(1 for r in rows if r["item"].final_result == RoundItem.RESULT_FAIL and not r["item"].feedback),
     }
     if show == "split":
@@ -150,12 +194,9 @@ def round_detail(request, round_id):
         rows = [r for r in rows if not r["item"].final_result]
     elif show == "fail":
         rows = [r for r in rows if r["item"].final_result == RoundItem.RESULT_FAIL]
-    levels = []
-    for row in rows:
-        level = row["item"].check_item.level
-        if not levels or levels[-1]["level"] != level:
-            levels.append({"level": level, "rows": []})
-        levels[-1]["rows"].append(row)
+    groups = _decision_groups(submitted, rows, ruling, request.GET.get("edit"))
+    if show and groups and groups[0]["key"] == "decided":
+        groups[0]["open"] = True
     slots = {a.slot: a for a in services.active_assignments(review_round)}
     history = list(
         review_round.assignments.exclude(status__in=ExpertAssignment.ACTIVE_STATUSES)
@@ -171,13 +212,13 @@ def round_detail(request, round_id):
             "project": project,
             "sys": assessment.sys,
             "slots": [(slot, slots.get(slot)) for slot in services.SLOTS],
-            "free_count": len(services.free_slots(review_round)),
+            "free_count": len(services.SLOTS) - len(slots),
             "history": history,
             "submitted": submitted,
-            "levels": levels,
+            "groups": groups,
             "stats": stats,
             "show": show,
-            "ruling": review_round.status == ReviewRound.STATUS_RULING,
+            "ruling": ruling,
             "config": SystemConfig.get(),
             "rounds": services.rounds_of(assessment),
             "active_nav": "reviews",
@@ -303,7 +344,7 @@ def confirm_unanimous(request, round_id):
     review_round = _get_round_or_404(round_id)
     try:
         count = services.confirm_unanimous(review_round, request.user)
-        messages.success(request, f"已按专家一致意见确认 {count} 条。不通过的条目还需逐条填写整改要求。")
+        messages.success(request, f"已按专家一致意见确认 {count} 条。")
     except (ValidationError, PermissionDenied) as exc:
         messages.error(request, _errors(exc))
     return redirect("reviews:round_detail", round_id=review_round.id)
@@ -313,6 +354,10 @@ def confirm_unanimous(request, round_id):
 @require_POST
 def rule(request, round_item_id):
     round_item = get_object_or_404(RoundItem.objects.select_related("round__assessment__project", "check_item"), pk=round_item_id)
+    url = reverse("reviews:round_detail", args=[round_item.round_id])
+    show = request.POST.get("show")
+    if show in ("split", "unruled", "fail"):
+        url += f"?show={show}"
     try:
         services.rule_item(
             round_item, request.user, request.POST.get("result"), request.POST.get("reason"), request.POST.get("feedback")
@@ -320,9 +365,9 @@ def rule(request, round_item_id):
         messages.success(request, f"条目 {round_item.check_item.code} 已终审。")
     except (ValidationError, PermissionDenied) as exc:
         messages.error(request, _errors(exc))
-    back = request.POST.get("show", "")
-    url = reverse("reviews:round_detail", args=[round_item.round_id])
-    return redirect(f"{url}?show={back}#ri-{round_item.id}" if back else f"{url}#ri-{round_item.id}")
+        separator = "&" if "?" in url else "?"
+        return redirect(f"{url}{separator}edit={round_item.id}#ri-{round_item.id}")
+    return redirect(f"{url}#decisions")
 
 
 @admin_required
@@ -381,26 +426,26 @@ def _get_task_or_404(request, assignment_id):
 @login_required
 def task_list(request):
     _expert_required(request)
-    assignments = list(
+    assignments = (
         ExpertAssignment.objects.filter(expert=request.user, round__assessment__project__deleted_at__isnull=True)
-        .select_related("round__assessment__project")
-        .order_by("-assigned_at")
+        .select_related("round__assessment__project__specialty")
+        .order_by(
+            Case(
+                When(status=ExpertAssignment.STATUS_INVITED, then=0),
+                When(status=ExpertAssignment.STATUS_ACCEPTED, then=1),
+                When(status=ExpertAssignment.STATUS_SUBMITTED, then=2),
+                When(status=ExpertAssignment.STATUS_DECLINED, then=3),
+                default=4,
+            ),
+            "-assigned_at", "-pk",
+        )
     )
-    order = {
-        ExpertAssignment.STATUS_INVITED: 0,
-        ExpertAssignment.STATUS_ACCEPTED: 1,
-        ExpertAssignment.STATUS_SUBMITTED: 2,
-        ExpertAssignment.STATUS_DECLINED: 3,
-        ExpertAssignment.STATUS_CANCELLED: 4,
-    }
-    assignments.sort(key=lambda a: order[a.status])
-    for assignment in assignments:
-        assignment.item_count = assignment.round.items.count()
-    pending = [a for a in assignments if a.status in ExpertAssignment.PENDING_STATUSES]
+    page = Paginator(assignments, 20).get_page(request.GET.get("page"))
+    page.object_list = page.object_list.annotate(item_count=Count("round__items"))
     return render(
         request,
         "reviews/task_list.html",
-        {"assignments": assignments, "pending": pending, "pledge": services.PLEDGE_CLAUSES, "active_nav": "tasks"},
+        {"assignments": page, "pledge": services.PLEDGE_CLAUSES, "active_nav": "tasks"},
     )
 
 
@@ -431,17 +476,22 @@ def task_detail(request, assignment_id):
         level = next((ri.check_item.level for ri in items if not getattr(opinions.get(ri.id), "verdict", "")), levels[0] if levels else 1)
     level_items = [ri for ri in items if ri.check_item.level == level]
     evidence_ids = {e["id"] for ri in level_items for e in ri.snap_evidence}
-    evidence_files = {str(e.id): e for e in EvidenceFile.objects.filter(id__in=evidence_ids)}
+    evidence_files = {str(e.id): e for e in EvidenceFile.objects.filter(id__in=evidence_ids).only("id", "original_filename")}
     for ri in level_items:
         ri.opinion = opinions.get(ri.id)
         ri.previous = previous.get(ri.check_item_id)
-        ri.evidence = [dict(entry, file=evidence_files.get(entry["id"])) for entry in ri.snap_evidence]
+        ri.evidence = []
+        for entry in ri.snap_evidence:
+            evidence = evidence_files.get(entry["id"])
+            kind = _preview_type(evidence) if evidence else ""
+            ri.evidence.append(dict(entry, file=evidence, preview_type=kind))
     level_tabs = []
     for lv in levels:
         lv_items = [ri for ri in items if ri.check_item.level == lv]
         filled = sum(1 for ri in lv_items if getattr(opinions.get(ri.id), "verdict", ""))
         level_tabs.append({"level": lv, "total": len(lv_items), "filled": filled})
-    missing, unexplained = services.opinion_gaps(assignment) if assignment.status == ExpertAssignment.STATUS_ACCEPTED else ([], [])
+    editable = assignment.status == ExpertAssignment.STATUS_ACCEPTED
+    missing, unexplained = services.opinion_gaps(assignment, items, opinions) if editable else ([], [])
     return render(
         request,
         "reviews/task_detail.html",
@@ -459,9 +509,8 @@ def task_detail(request, assignment_id):
             "filled": sum(1 for ri in items if getattr(opinions.get(ri.id), "verdict", "")),
             "missing": missing,
             "unexplained": unexplained,
-            "editable": assignment.status == ExpertAssignment.STATUS_ACCEPTED,
+            "editable": editable,
             "can_view_materials": can_view_materials,
-            "pledge": services.PLEDGE_CLAUSES,
             "active_nav": "tasks",
         },
     )
@@ -524,7 +573,32 @@ def task_submit(request, assignment_id):
     return redirect("reviews:task_detail", assignment_id=assignment.id)
 
 
+_PREVIEW_FORMATS = {
+    ".pdf": ("application/pdf", b"%PDF-"),
+    ".png": ("image/png", b"\x89PNG\r\n\x1a\n"),
+    ".jpg": ("image/jpeg", b"\xff\xd8\xff"),
+    ".jpeg": ("image/jpeg", b"\xff\xd8\xff"),
+    ".gif": ("image/gif", (b"GIF87a", b"GIF89a")),
+    ".bmp": ("image/bmp", b"BM"),
+    ".webp": ("image/webp", b"RIFF"),
+}
+
+
+def _preview_type(evidence, header=None):
+    extension = Path(evidence.original_filename).suffix.lower()
+    if extension not in _PREVIEW_FORMATS:
+        return ""
+    mime, signature = _PREVIEW_FORMATS[extension]
+    if header is not None:
+        if not header.startswith(signature):
+            return ""
+        if extension == ".webp" and header[8:12] != b"WEBP":
+            return ""
+    return mime
+
+
 @login_required
+@never_cache
 def task_evidence(request, assignment_id, evidence_id):
     assignment = _get_task_or_404(request, assignment_id)
     if assignment.status not in (ExpertAssignment.STATUS_ACCEPTED, ExpertAssignment.STATUS_SUBMITTED):
@@ -532,4 +606,17 @@ def task_evidence(request, assignment_id, evidence_id):
     if not services.expert_can_download(assignment, evidence_id):
         raise Http404("佐证材料不存在。")
     evidence = get_object_or_404(EvidenceFile, pk=evidence_id)
-    return FileResponse(evidence.file.open("rb"), as_attachment=True, filename=evidence.original_filename)
+    stream = evidence.file.open("rb")
+    if request.GET.get("preview") != "1":
+        return FileResponse(stream, as_attachment=True, filename=evidence.original_filename)
+    content_type = _preview_type(evidence, stream.read(12))
+    if content_type:
+        stream.seek(0)
+        response = FileResponse(stream, filename=evidence.original_filename, content_type=content_type)
+    else:
+        stream.close()
+        response = HttpResponse("该文件无法预览，请下载后查看。", status=415, content_type="text/plain; charset=utf-8")
+    response["X-Content-Type-Options"] = "nosniff"
+    response["X-Frame-Options"] = "SAMEORIGIN"
+    response["Content-Security-Policy"] = "frame-ancestors 'self'"
+    return response
