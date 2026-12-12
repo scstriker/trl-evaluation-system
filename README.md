@@ -9,7 +9,11 @@
 
 制造成熟度评价在其逐条细则导入前**不对外显示**（导航、申报、报告类型等入口全部隐藏），导入后自动开放，见下文“制造成熟度评价细则导入”。
 
-## 快速启动
+## 机构服务器部署
+
+使用 Docker Compose 启动 PostgreSQL、Django、邮件与期限任务和 HTTPS 入口。首次启用只导入正式细则，由机构创建管理员账号。[部署步骤与验收记录](docs/重构工作记录.md#机构服务器部署)
+
+## 本地样例体验
 
 ```bash
 pip install -e .
@@ -67,19 +71,19 @@ python manage.py runserver
 
 1. 评价完成后，企业在“评价报告”填写**自评估工作组**，并下载一份「企业报告材料」Word 模板离线填写后上传（含第 1～3 章与附录 A/B）；上传后方可申请导出。此前报告只能在线预览（未上传时预览含占位说明，上传后展示企业正文摘要）。
 2. 企业材料勿含第 4 章及以后；附录 A 使用系统提供的 WBST 表模板（表 c.1 V2）。出具报告时按封面扉页（编制/审核/批准/日期等由管理员在「编辑封面扉页」维护，不含第 1～3 章正文）+ 企业上传材料 + 第 4 章起的评价准则、等级评价、总结及附录合并为一份 Word。
-3. 管理员审核导出申请：通过即生成新版本报告，企业随即可以下载。生成 Word 后，本机有 Word 时用 Word 转 PDF 并刷新目录页码；只有 LibreOffice 时用 LibreOffice 转换；都没有时只出 Word。
+3. 管理员通过导出申请后生成新版本，企业可下载最新 Word、同版本 PDF 和历史版本。服务器使用 LibreOffice 刷新目录页码并转换 PDF。转换失败时先交付 Word，机构可为该版本补生成 PDF。本地 Windows 也支持使用 Word 转换。
 4. 在“系统设置”上传本单位的印章图片（PNG）后，报告扉页的出具单位和日期上会盖上印章。这是版式印章，不是有法律效力的电子签章。
 
 ### 站内私信、项目删除与劳务
 
-- 页眉右上角的铃铛是站内私信。提交、审核、分配专家、终审、整改、报告出具等节点都会通知相关的人；分配专家、催办、要求整改、复评任务、报告出具这几个节点已标记为邮件节点，接入邮件服务后可直接发送。
+- 页眉铃铛打开站内私信。服务器版通过单位 SMTP 发送账号开通、自助找回密码、分配专家、催办、整改、复评与报告出具邮件。后台服务每 30 秒处理通知，每 10 分钟检查期限。
 - 企业可以删除从未提交审核的项目；管理员可以删除任何项目，须填写理由。删除的项目进入回收站，管理员可以恢复或彻底删除；彻底删除后审计日志仍保留项目名称。
 - 专家每提交一轮意见，系统生成一条劳务记录，金额取“系统设置”中的默认劳务费。管理员可以修改金额、标记结算、导出 Excel 或 CSV。
 
 ## 常用命令
 
 ```bash
-python manage.py check_deadlines                       # 手动执行一次期限检查（页面访问时也会每 10 分钟自动检查）
+python manage.py check_deadlines                       # 手动执行一次期限检查，服务器由 worker 定时执行
 python manage.py import_experts 专家名单.xlsx          # 批量导入专家（表头同专家库页面“Excel 导入”说明）
 python scripts/prepare_report_template.py              # 报告原版式模板改版后，重新生成可填充的报告模板
 python scripts/prepare_enterprise_templates.py         # 重新生成企业「企业报告材料」下载模板
@@ -87,11 +91,11 @@ python scripts/prepare_enterprise_templates.py         # 重新生成企业「�
 
 报告原版式模板放在 `data/templates/report/source/`，加工后的模板为 `data/templates/report/report_template.docx`。
 
-环境变量：`TRL_PDF_CONVERTER`（`auto` / `word` / `libreoffice` / `none`）指定 PDF 转换方式；`TRL_DEADLINE_CHECK=0` 关闭页面访问时的期限检查。
+本地开发时可用 `TRL_PDF_CONVERTER`（`auto` / `word` / `libreoffice` / `none`）指定 PDF 转换方式，用 `TRL_DEADLINE_CHECK=0` 关闭页面访问时的期限检查。
 
 ## 制造成熟度评价细则导入
 
-出厂时制造成熟度只有 MRL 1～10 级定义，尚无逐条细则，系统中所有制造成熟度入口处于隐藏状态。拿到正式细则后：
+初始数据只有 MRL 1～10 级定义，逐条细则导入前隐藏制造成熟度入口。服务器按[开放 MRL](docs/重构工作记录.md#开放-mrl)更新，本地开发环境执行以下命令。
 
 ```bash
 # 1. 按模板 data/templates/制造成熟度评价细则-模板.xlsx 整理细则
@@ -104,14 +108,14 @@ python manage.py import_rules                                  # 导入系统（
 ## 工程结构
 
 ```
-config/              Django 配置（SQLite；数据库与附件目录可由 TRL_DB_PATH / TRL_MEDIA_ROOT 指定）
+config/              Django 配置（生产使用 PostgreSQL，本地使用 SQLite）
 apps/accounts        企业注册、验证码、用户管理、系统设置、权限口径（permissions.py）
 apps/rules           评价体系配置（systems.py）、等级定义、评价细则、技术领域词表
 apps/evaluations     项目、评价、条目、逐级提交与审核、目标等级调整、项目删除与回收站（services.py，seed_sample）
 apps/evidence        佐证材料：SHA-256、软删除、权限校验下载
 apps/experts         评审专家档案与主页、Excel 导入、样例专家、劳务记录页面
 apps/reviews         专家评审：轮次、分配、意见、终审、整改（services.py）、期限检查（deadlines.py）、劳务（fees.py）
-apps/notifications   站内私信与提醒去重
+apps/notifications   站内私信、邮件通知、期限检查调度与提醒去重
 apps/reports         三类报告与导出申请：前置信息 + 系统章节 → 在线预览 + 模板 Word（docx_render.py）+ PDF（pdf.py）
 apps/audit           审计流水
 data/seed/           种子 CSV；data/templates/ 细则填写模板与报告模板
