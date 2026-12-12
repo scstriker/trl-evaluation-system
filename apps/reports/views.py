@@ -1,7 +1,11 @@
+from urllib.parse import urlencode
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -20,13 +24,12 @@ from apps.accounts.permissions import (
 )
 from apps.evaluations.forms import ProjectInfoForm, save_team_formset, team_formset
 from apps.evaluations.models import Assessment, EvaluationTeamMember
-from apps.evaluations.services import ready_for_report, system_enabled
+from apps.evaluations.services import ready_for_report
 from apps.accounts.models import SystemConfig
 from apps.audit.models import AuditLog
-from apps.reports import services
+from apps.reports import docx_preview, enterprise_docs, services
 from apps.reports.pdf import LABELS as PDF_LABELS
 from apps.reports.pdf import detect_converter
-from apps.reports import enterprise_docs
 from apps.reports.models import EnterpriseProjectFile, Report, ReportRequest
 
 
@@ -34,8 +37,11 @@ def _errors(exc):
     return "；".join(getattr(exc, "messages", [str(exc)]))
 
 
-def _preview_url(project_id, report_type):
-    return f"{reverse('reports:report_preview', args=[project_id])}?type={report_type}"
+def _preview_url(project_id, report_type, *, draft=False):
+    params = {"type": report_type}
+    if draft:
+        params["draft"] = "1"
+    return f"{reverse('reports:report_preview', args=[project_id])}?{urlencode(params)}"
 
 
 def _default_type(availability, enabled):
@@ -52,73 +58,59 @@ def report_preview(request, project_id):
     project = get_visible_project_or_404(request.user, project_id)
     admin = is_admin(request.user)
     owner = is_project_owner(request.user, project)
-    assessments = list(project.assessments.all())
+    assessments = {assessment.system: assessment for assessment in project.assessments.all()}
     enabled = services.enabled_report_types()
-    availability = services.report_availability(project)
-    report_type = request.GET.get("type") or _default_type(availability, enabled)
+    availability = services.report_availability(project, assessments)
+    report_type = request.GET.get("type")
     if report_type not in enabled or not availability[report_type]["available"]:
-        report_type = _default_type(availability, enabled)
-    report = services.build_report(project, report_type)
+        available = [key for key in enabled if availability[key]["available"]]
+        issued_type = project.reports.filter(report_type__in=available).values_list("report_type", flat=True).first()
+        report_type = issued_type or _default_type(availability, enabled)
     tabs = [{"type": key, "label": label, **availability[key]} for key, label in Report.TYPE_CHOICES if key in enabled]
     reports = project.reports.filter(report_type=report_type).select_related(
-        "generated_by__enterprise", "wbst_file", "overview_file", "support_file"
-    )
+        "generated_by__enterprise", "generated_by__expert_profile"
+    ).order_by("-version")
+    latest = reports.first()
     pending_request = services.get_pending_request(project, report_type)
-    last_request = services.get_last_request(project, report_type)
+    context = {
+        "project": project,
+        "report_type": report_type,
+        "tabs": tabs,
+        "latest": latest,
+        "next_version": latest.version + 1 if latest else 1,
+        "pending_request": pending_request,
+        "last_request": services.get_last_request(project, report_type) if owner and not pending_request else None,
+        "is_admin": admin,
+        "is_owner": owner,
+        "active_nav": "reports",
+        "assessment_tabs": assessments.keys(),
+        "pdf_tool": PDF_LABELS.get(detect_converter()) if admin else "",
+    }
+    if latest and request.GET.get("draft") != "1":
+        context["history"] = reports.filter(version__lt=latest.version)
+        return render(request, "reports/report_delivery.html", context)
 
-    # 管理员看完整生成条件；企业看申请导出的条件（第三方评价组属于评价机构待办）
-    generate_blockers = services.generate_blockers(project, report_type)
-    request_blockers = services.request_blockers(project, report_type)
-    # 企业只有在评价机构审核通过（已生成该类报告）后才能打印 / 下载
-    print_allowed = admin or reports.exists()
-
-    info_form = ProjectInfoForm(instance=project, admin=admin)
-    enterprise_by_kind = enterprise_docs.latest_enterprise_files_by_kind(project)
-    enterprise_kinds = (EnterpriseProjectFile.KIND_PACKAGE,)
-    enterprise_doc_rows = [
-        {
-            "kind": kind,
-            "label": enterprise_docs.KIND_LABELS[kind],
-            "upload": enterprise_by_kind.get(kind),
-        }
-        for kind in enterprise_kinds
-    ]
-    enterprise_uploaded_count = sum(1 for kind in enterprise_kinds if enterprise_by_kind.get(kind))
-    enterprise_upload_total = 1
+    report = services.build_report(project, report_type)
+    blockers = services.generate_blockers(project, report_type) if admin else services.request_blockers(project, report_type)
     return render(
         request,
         "reports/report_preview.html",
         {
-            "project": project,
+            **context,
             "report": report,
-            "report_type": report_type,
-            "tabs": tabs,
-            "reports": reports,
-            "next_version": (reports.first().version + 1) if reports else 1,
             "report_no_preview": f"{services.base_report_no(project)}-{services.TYPE_SUFFIX[report_type]}",
-            "blockers": generate_blockers if admin else request_blockers,
-            "generate_blockers": generate_blockers,
-            "request_blockers": request_blockers,
-            "can_generate": can_generate_report(request.user) and not generate_blockers,
-            "can_request": owner and not request_blockers and not pending_request,
-            "pending_request": pending_request,
-            "last_request": last_request,
-            "print_allowed": print_allowed,
-            "is_admin": admin,
-            "is_owner": owner,
+            "blockers": blockers,
+            "can_generate": can_generate_report(request.user) and not blockers,
+            "can_request": owner and not blockers and not pending_request,
+            "print_allowed": admin or bool(latest),
             "can_edit_info": can_edit_project_info(request.user, project),
-            "info_form": info_form,
+            "info_form": ProjectInfoForm(instance=project, admin=admin),
             "team_self": team_formset(project, EvaluationTeamMember.GROUP_SELF),
             "team_third": team_formset(project, EvaluationTeamMember.GROUP_THIRD) if admin else None,
             "third_members": project.team_members.filter(group=EvaluationTeamMember.GROUP_THIRD),
-            "summaries": [part["assessment"] for part in report["parts"]],
-            "active_nav": "reports",
-            "assessment_tabs": {a.system for a in assessments},
-            "pdf_tool": PDF_LABELS.get(detect_converter()) if admin else "",
+            "assessments": assessments.values(),
             "seal_ready": bool(SystemConfig.get().seal_image),
-            "enterprise_doc_rows": enterprise_doc_rows,
-            "enterprise_uploaded_count": enterprise_uploaded_count,
-            "enterprise_upload_total": enterprise_upload_total,
+            "package": enterprise_docs.current_enterprise_file(project, EnterpriseProjectFile.KIND_PACKAGE),
         },
     )
 
@@ -139,7 +131,7 @@ def update_report_info(request, project_id):
         )
     if not form.is_valid() or not all(formset.is_valid() for _, formset in formsets):
         messages.error(request, "报告信息保存失败：评价组成员的角色和姓名为必填项，请检查后重试。")
-        return redirect(_preview_url(project.id, report_type))
+        return redirect(_preview_url(project.id, report_type, draft=True))
     with transaction.atomic():
         form.save()
         for group, formset in formsets:
@@ -155,7 +147,7 @@ def update_report_info(request, project_id):
                     assessment.summary_text = request.POST[key].strip()
                     assessment.save(update_fields=["summary_text", "updated_at"])
     messages.success(request, "报告编制信息已保存。")
-    return redirect(_preview_url(project.id, report_type))
+    return redirect(_preview_url(project.id, report_type, draft=True))
 
 
 @login_required
@@ -217,11 +209,32 @@ def reject_request(request, request_id):
     return redirect(_preview_url(report_request.project_id, report_request.report_type))
 
 
-@login_required
-def download_report(request, report_id):
+def _visible_report(request, report_id):
     report = get_object_or_404(Report.objects.select_related("project"), pk=report_id)
     if not can_view_project(request.user, report.project):
         raise Http404("报告不存在。")
+    return report
+
+
+@login_required
+def preview_version(request, report_id):
+    report = _visible_report(request, report_id)
+    if report.pdf_file:
+        return FileResponse(report.pdf_file.open("rb"), content_type="application/pdf", filename=report.pdf_filename)
+    return render(
+        request,
+        "reports/report_version.html",
+        {
+            "version": report,
+            "blocks": docx_preview.extract_blocks(report.file, limit_paras=None, limit_table_rows=None),
+            "active_nav": "reports",
+        },
+    )
+
+
+@login_required
+def download_report(request, report_id):
+    report = _visible_report(request, report_id)
     return FileResponse(report.file.open("rb"), as_attachment=True, filename=report.filename)
 
 
@@ -257,26 +270,34 @@ def report_list(request):
         return redirect("accounts:home")
     admin = is_admin(request.user)
     projects = visible_projects(request.user)
-    reports = Report.objects.filter(project__in=projects).select_related("project", "generated_by__enterprise")
-    requests = ReportRequest.objects.filter(project__in=projects).select_related(
-        "project", "requested_by__enterprise", "reviewed_by"
+    enabled = services.enabled_report_types()
+    newer = Report.objects.filter(
+        project_id=OuterRef("project_id"), report_type=OuterRef("report_type"), version__gt=OuterRef("version")
     )
-    pending_requests = [r for r in requests if r.status == ReportRequest.STATUS_PENDING]
-    # 已全部审核通过、尚待出具报告的评价
+    reports = Report.objects.filter(
+        ~Exists(newer), project__in=projects, report_type__in=enabled
+    ).select_related("project").order_by("-generated_at", "-id")
+    requests = ReportRequest.objects.filter(project__in=projects, report_type__in=enabled).select_related("project")
+    pending_requests = list(requests.filter(status=ReportRequest.STATUS_PENDING))
+    pending_keys = {(item.project_id, item.report_type) for item in pending_requests}
     waiting = []
-    for assessment in Assessment.objects.filter(project__in=projects, status=Assessment.STATUS_IN_PROGRESS).select_related(
-        "project"
-    ):
-        if system_enabled(assessment.system) and ready_for_report(assessment):
+    assessments = Assessment.objects.filter(
+        project__in=projects, system__in=enabled, status=Assessment.STATUS_IN_PROGRESS
+    ).select_related("project").prefetch_related("level_reviews")
+    for assessment in assessments:
+        if (assessment.project_id, assessment.system) in pending_keys:
+            continue
+        reviews = {review.level: review for review in assessment.level_reviews.all()}
+        if ready_for_report(assessment, reviews):
             waiting.append(assessment)
     return render(
         request,
         "reports/report_list.html",
         {
-            "reports": reports,
+            "reports": Paginator(reports, 20).get_page(request.GET.get("page")),
             "waiting": waiting,
             "pending_requests": pending_requests,
-            "my_requests": [] if admin else list(requests[:20]),
+            "my_requests": [] if admin else requests.exclude(status=ReportRequest.STATUS_PENDING)[:20],
             "is_admin": admin,
             "active_nav": "reports",
         },
@@ -312,7 +333,7 @@ def front_matter_edit(request, project_id):
                     after={"changed": form.changed_data},
                 )
             messages.success(request, "封面与扉页已保存。预览和下一次生成的报告会使用新内容。")
-            return redirect(_preview_url(project.id, report_type))
+            return redirect(_preview_url(project.id, report_type, draft=True))
         messages.error(request, "保存失败：请检查日期格式为 年-月-日。")
     return render(
         request,
@@ -329,8 +350,8 @@ def front_matter_edit(request, project_id):
 
 @login_required
 def download_report_pdf(request, report_id):
-    report = get_object_or_404(Report.objects.select_related("project"), pk=report_id)
-    if not can_view_project(request.user, report.project) or not report.pdf_file:
+    report = _visible_report(request, report_id)
+    if not report.pdf_file:
         raise Http404("报告不存在。")
     return FileResponse(report.pdf_file.open("rb"), as_attachment=True, filename=report.pdf_filename)
 
@@ -338,9 +359,7 @@ def download_report_pdf(request, report_id):
 @login_required
 @require_POST
 def make_pdf(request, report_id):
-    report = get_object_or_404(Report.objects.select_related("project"), pk=report_id)
-    if not can_view_project(request.user, report.project):
-        raise Http404("报告不存在。")
+    report = _visible_report(request, report_id)
     try:
         services.make_report_pdf(report, request.user)
         messages.success(request, f"已为 V{report.version} 生成 PDF。")
@@ -370,13 +389,13 @@ def upload_enterprise_file(request, project_id):
     uploaded = request.FILES.get("file")
     if not uploaded:
         messages.error(request, "请选择文件。")
-        return redirect(_preview_url(project.id, request.POST.get("type", Report.TYPE_TRL)))
+        return redirect(_preview_url(project.id, request.POST.get("type", Report.TYPE_TRL), draft=True))
     try:
         obj = enterprise_docs.store_upload(project, kind, uploaded, request.user)
         messages.success(request, f"「{enterprise_docs.KIND_LABELS.get(kind, kind)}」已上传：{obj.original_filename}")
     except ValidationError as exc:
         messages.error(request, _errors(exc))
-    return redirect(_preview_url(project.id, request.POST.get("type", Report.TYPE_TRL)))
+    return redirect(_preview_url(project.id, request.POST.get("type", Report.TYPE_TRL), draft=True))
 
 
 @login_required

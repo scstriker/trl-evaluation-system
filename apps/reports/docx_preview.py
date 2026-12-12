@@ -34,7 +34,7 @@ def _kind_for_level(level: int) -> str:
     return {1: "h1", 2: "h2", 3: "h3"}.get(level, "p")
 
 
-def extract_blocks(file_field, *, limit_paras=MAX_PARAS) -> list[dict]:
+def extract_blocks(file_field, *, limit_paras=MAX_PARAS, limit_table_rows=MAX_TABLE_ROWS) -> list[dict]:
     """从 FileField、路径或 bytes 读取 docx，转为 preview blocks。"""
     if not file_field:
         return []
@@ -85,11 +85,12 @@ def extract_blocks(file_field, *, limit_paras=MAX_PARAS) -> list[dict]:
             table = Table(element, doc)
             headers = [c.text.strip() for c in table.rows[0].cells] if table.rows else []
             rows = []
-            for row in table.rows[1 : 1 + MAX_TABLE_ROWS]:
+            row_end = None if limit_table_rows is None else 1 + limit_table_rows
+            for row in table.rows[1:row_end]:
                 rows.append([c.text.strip() for c in row.cells])
             if headers or rows:
                 blocks.append({"kind": "table", "headers": headers or ["列1"], "rows": rows or [["—"]]})
-        if para_count >= limit_paras:
+        if limit_paras is not None and para_count >= limit_paras:
             blocks.append({"kind": "p", "text": "（正文较长，此处仅预览前几页；完整内容见出具 Word。）", "muted": True})
             break
     return blocks

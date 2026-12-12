@@ -1,0 +1,17 @@
+<div class="no-print">
+  {% include "evaluations/_project_head.html" with tab="report" tabs=assessment_tabs %}
+  {% if tabs|length > 1 %}
+  <nav class="report-type-tabs" aria-label="报告类型">
+    {% for tab in tabs %}
+      {% if tab.available %}
+      <a href="?type={{ tab.type }}" {% if tab.type == report_type %}aria-current="true"{% endif %}>
+        {{ tab.label }}
+        {% if tab.reasons %}<span class="state muted">未达目标</span>{% endif %}
+      </a>
+      {% else %}
+      <span class="disabled" title="{{ tab.reasons|join:'；' }}">{{ tab.label }}<span class="state">未开展</span></span>
+      {% endif %}
+    {% endfor %}
+  </nav>
+  {% endif %}
+</div>

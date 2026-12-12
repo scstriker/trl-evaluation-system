@@ -258,7 +258,7 @@ def test_export_request_pages(client, enterprise, admin_user):
     client.post(f"{url}request/", {"type": "trl", "confirm": "1"})
     req = project.report_requests.get()
     page = client.get(url).content.decode()
-    assert "导出申请审核中" in page and 'class="print-locked"' in page
+    assert page.count("导出申请审核中") == 1 and 'class="print-locked"' in page
 
     client.force_login(admin_user)
     assert 'title="待审核的导出申请">1<' in client.get("/trl/").content.decode()
@@ -285,7 +285,8 @@ def test_export_request_pages(client, enterprise, admin_user):
     report = project.reports.get()
     client.force_login(enterprise)
     page = client.get(url).content.decode()
-    assert 'class="print-locked"' not in page and "window.print()" in page and "报告导出申请已通过" in page
+    assert 'class="print-locked"' not in page and "下载 Word" in page and "在线预览" in page
+    assert "window.print()" in client.get(f"/reports/{report.id}/preview/").content.decode()
     assert client.get(f"/reports/{report.id}/download/").status_code == 200
 
 

@@ -9,6 +9,7 @@ from io import BytesIO
 from pathlib import Path
 
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
@@ -374,8 +375,24 @@ def append_enterprise_part(base_bytes: bytes, part_bytes: bytes, *, use_word_com
     return buffer.getvalue()
 
 
+def _remove_empty_section_before_contents(document):
+    paragraphs = document.paragraphs
+    section_start = 0
+    for index, paragraph in enumerate(paragraphs[:-1]):
+        if paragraph._p.find(".//" + qn("w:sectPr")) is None:
+            continue
+        if "".join(paragraphs[index + 1].text.split()) == "目录":
+            section = paragraphs[section_start:index + 1]
+            if not any(p.text.strip() or p._p.find(".//" + qn("w:drawing")) is not None for p in section):
+                for empty in section:
+                    empty._p.getparent().remove(empty._p)
+            return
+        section_start = index + 1
+
+
 def trim_template_front_matter(document):
     """删除已渲染模板中从「1 概况」起的正文，保留封面与扉页，供插入企业 Word。"""
+    _remove_empty_section_before_contents(document)
     body = document.element.body
     children = list(body)
     start = None
@@ -430,6 +447,9 @@ def _part_rel_map(target_doc, source_doc, needed_ids):
         try:
             if rel.is_external:
                 mapping[r_id] = target_doc.part.relate_to(rel.target_ref, rel.reltype, is_external=True)
+            elif rel.reltype == RT.IMAGE:
+                image = target_doc.part.package.get_or_add_image_part(BytesIO(rel.target_part.blob))
+                mapping[r_id] = target_doc.part.relate_to(image, RT.IMAGE)
             else:
                 mapping[r_id] = target_doc.part.relate_to(rel.target_part, rel.reltype)
         except Exception as exc:  # noqa: BLE001
@@ -491,9 +511,18 @@ def _append_body_elements(
         if not started:
             continue
         clone = copy.deepcopy(child)
+        for section in clone.iter(qn("w:sectPr")):
+            for tag in ("w:headerReference", "w:footerReference"):
+                for reference in section.findall(qn(tag)):
+                    section.remove(reference)
         needed = set()
         _collect_embed_ids(clone, needed)
         _remap_embed_ids(clone, _part_rel_map(target_doc, source_doc, needed))
+        if sect is not None:
+            for section in clone.iter(qn("w:sectPr")):
+                for tag in ("w:footerReference", "w:headerReference"):
+                    for reference in reversed(sect.findall(qn(tag))):
+                        section.insert(0, copy.deepcopy(reference))
         to_insert.append(clone)
     for clone in to_insert:
         body.insert(insert_at, clone)
@@ -546,7 +575,7 @@ def _body_section_start_index(doc) -> int:
         p_pr = paragraph._p.pPr
         if p_pr is not None and p_pr.sectPr is not None:
             sec_idx += 1
-        if paragraph.text.strip() in ("1 概况", "1  概况") or paragraph.text.strip().startswith("1 概况"):
+        if re.fullmatch(r"1\s+概况", paragraph.text.strip()):
             return sec_idx
     return min(1, len(doc.sections))
 

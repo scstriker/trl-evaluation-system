@@ -188,10 +188,9 @@ def _heading_prototypes(document):
     """取模板里已有的一级、二级标题段落作为格式样板（模板标题带直接格式，只套样式会与原版式不一致）。"""
     h1 = h2 = None
     for paragraph in document.paragraphs:
-        text = paragraph.text.strip()
         if h1 is None and paragraph.style is not None and paragraph.style.name == "Heading 1":
             h1 = paragraph
-        elif h2 is None and text.startswith("2.1 "):
+        elif h2 is None and paragraph.style is not None and paragraph.style.name == "Heading 2":
             h2 = paragraph
         if h1 is not None and h2 is not None:
             break

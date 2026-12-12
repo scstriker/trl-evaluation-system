@@ -1,0 +1,194 @@
+.report-delivery {
+  overflow-wrap: anywhere;
+}
+.report-delivery .page-hero {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.report-delivery .page-hero__main h2,
+.report-record h2,
+.report-record h3 {
+  margin: 0;
+  color: var(--brand-navy);
+  font-size: 18px;
+  line-height: 1.5;
+}
+.report-delivery .page-hero__main > * + * {
+  display: block;
+  margin-top: var(--space-3);
+}
+.report-delivery .page-hero__main .checklist {
+  display: grid;
+}
+.report-package {
+  margin-bottom: var(--space-5);
+}
+.report-package .upload-card {
+  grid-template-columns: minmax(0, 1fr);
+}
+.report-package .upload-card__title {
+  font-size: 16px;
+}
+.report-package .field-hint {
+  margin: var(--space-2) 0 0;
+}
+.report-row,
+.report-actions,
+.report-meta,
+.report-archive {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+.report-row {
+  justify-content: space-between;
+}
+.report-actions {
+  gap: var(--space-2);
+}
+.report-record {
+  padding: var(--space-4) var(--space-5);
+}
+.report-record + .report-record {
+  border-top: 1px solid var(--border);
+}
+.report-record--current {
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--brand-navy);
+  padding: var(--space-6);
+  background: var(--surface);
+}
+.report-record--current h2 {
+  font-size: 22px;
+}
+.report-record h2 span {
+  margin-left: var(--space-2);
+  font-size: 18px;
+}
+.report-meta {
+  margin-top: var(--space-2);
+  color: var(--ink-muted);
+  font-size: 13px;
+  gap: var(--space-1) var(--space-4);
+}
+.report-archive {
+  align-items: baseline;
+  margin-top: var(--space-3);
+  font-size: 13px;
+}
+.report-archive summary,
+.report-requests summary {
+  cursor: pointer;
+  color: var(--link);
+}
+.report-archive details {
+  max-width: 100%;
+}
+.report-archive p {
+  margin: var(--space-2) 0;
+}
+.report-archive code {
+  font: 12px var(--font-mono);
+}
+.report-next {
+  margin: var(--space-4) 0 var(--space-5);
+}
+.report-next > a {
+  margin-left: auto;
+}
+.report-status {
+  margin: 0;
+  color: var(--ink-muted);
+}
+.report-status strong {
+  color: var(--brand-navy);
+  margin-right: var(--space-2);
+}
+.report-status--rejected strong {
+  color: var(--warning);
+}
+.report-requests summary {
+  padding: var(--space-4) var(--space-5);
+}
+.report-pages {
+  justify-content: end;
+  padding: var(--space-4);
+}
+.report-version-bar {
+  margin: 0 auto var(--space-4);
+  max-width: 900px;
+}
+@media screen and (max-width: 960px) {
+  .report-delivery .page-hero,
+  .report-delivery .report-type-tabs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .report-delivery .report-type-tabs {
+    gap: var(--space-1);
+  }
+  .report-delivery .report-type-tabs > * {
+    padding: var(--space-2) var(--space-3);
+  }
+  .report-list table.data thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .report-list table.data tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-4);
+  }
+  .report-list table.data tr + tr {
+    border-top: 1px solid var(--border);
+  }
+  .report-list table.data td {
+    border: 0;
+    padding: 0;
+    white-space: normal;
+    text-align: left;
+  }
+  .report-list td[data-label]::before {
+    content: attr(data-label);
+    margin-right: var(--space-1);
+    color: var(--ink-muted);
+  }
+  .report-list td:first-child,
+  .report-list td:last-child {
+    width: 100%;
+  }
+  .report-list td:last-child {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+  }
+}
+@media screen and (max-width: 600px) {
+  .report-record {
+    padding: var(--space-4);
+  }
+  .report-record--current h2 {
+    font-size: 18px;
+  }
+  .report-actions .btn {
+    font-size: 14px;
+    padding-inline: var(--space-3);
+  }
+  .report-delivery .report-sheet h1 {
+    font-size: 22px;
+    letter-spacing: .05em;
+  }
+  .report-delivery .report-sheet table {
+    overflow-wrap: normal;
+  }
+}
+@media print {
+  .report-delivery .table-wrap {
+    overflow: visible;
+  }
+}
