@@ -1,4 +1,5 @@
 from django import forms
+from django.conf import settings
 from django.core.exceptions import ValidationError
 
 from apps.experts.models import ExpertProfile
@@ -37,6 +38,7 @@ class ExpertForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["email"].required = settings.REQUIRE_ACCOUNT_EMAIL
         self.fields["specialty"].empty_label = "请选择专业领域"
         for field in self.fields.values():
             if not isinstance(field.widget, (forms.CheckboxInput,)):

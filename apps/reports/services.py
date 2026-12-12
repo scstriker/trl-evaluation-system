@@ -131,9 +131,11 @@ def _assessment_part(assessment):
     }
 
 
-def report_availability(project):
+def report_availability(project, assessments=None):
     """每种报告能否生成及原因（报告页页签使用）。"""
-    assessments = {a.system: a for a in project.assessments.all()}
+    if assessments is None:
+        assessments = {assessment.system: assessment for assessment in project.assessments.all()}
+    levels = {system: get_achieved_level(assessment) for system, assessment in assessments.items()}
     result = {}
     for report_type, systems in TYPE_SYSTEMS.items():
         reasons, missing = [], False
@@ -143,7 +145,7 @@ def report_availability(project):
                 missing = True
                 reasons.append(f"该项目未开展{get_system(system).name}评价")
                 continue
-            achieved = get_achieved_level(assessment)
+            achieved = levels[system]
             if achieved < assessment.target_level:
                 sys = assessment.sys
                 reasons.append(
@@ -708,7 +710,7 @@ def _discard_unsaved_files(record):
                 logger.warning("清理未入库报告文件失败：%s", field.name, exc_info=True)
 
 
-def generate_report(project, report_type, actor):
+def generate_report(project, report_type, actor, *, approval_id=None):
     """生成新版本报告。Word 排版与 PDF 转换在数据库事务之外完成，避免长时间占用写锁。
 
     版本号在短事务内用项目行锁分配；若仍撞唯一约束则清理孤儿文件并重试。
@@ -726,6 +728,12 @@ def generate_report(project, report_type, actor):
         try:
             with transaction.atomic():
                 locked = EvaluationProject.objects.select_for_update().get(pk=project.pk)
+                if approval_id is not None:
+                    pending = locked.report_requests.select_for_update().filter(
+                        pk=approval_id, report_type=report_type, status=ReportRequest.STATUS_PENDING
+                    )
+                    if not pending.exists():
+                        raise ValidationError("该申请已处理，不能重复审核。")
                 max_version = locked.reports.filter(report_type=report_type).aggregate(v=Max("version"))["v"] or 0
                 version = max_version + 1
                 pkg = files["package"]
@@ -821,7 +829,9 @@ def _store_report(
         },
     )
     # 生成即视为同意该类型报告的待审核导出申请
-    for pending in project.report_requests.filter(report_type=report_type, status=ReportRequest.STATUS_PENDING):
+    for pending in project.report_requests.select_for_update().filter(
+        report_type=report_type, status=ReportRequest.STATUS_PENDING
+    ):
         _mark_request_approved(pending, actor, record)
     notify(
         project.owner,
@@ -848,20 +858,27 @@ def make_report_pdf(record, actor):
     except pdf_service.PdfError as exc:
         raise ValidationError(str(exc)) from exc
     with transaction.atomic():
+        stored = Report.objects.select_for_update().get(pk=record.pk)
+        if stored.pdf_file:
+            raise ValidationError("该版本已有 PDF。")
         record.pdf_filename = record.filename[:-5] + ".pdf"
         record.pdf_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
         record.pdf_converter = converter
         record.pdf_file.save(record.pdf_filename, ContentFile(pdf_bytes), save=False)
-        record.save(update_fields=["pdf_file", "pdf_filename", "pdf_sha256", "pdf_converter"])
-        AuditLog.objects.create(
-            actor=actor,
-            action="report.pdf",
-            model_name="Report",
-            object_id=str(record.id),
-            object_repr=record.pdf_filename,
-            project=record.project,
-            after={"pdf_sha256": record.pdf_sha256, "pdf_converter": converter},
-        )
+        try:
+            record.save(update_fields=["pdf_file", "pdf_filename", "pdf_sha256", "pdf_converter"])
+            AuditLog.objects.create(
+                actor=actor,
+                action="report.pdf",
+                model_name="Report",
+                object_id=str(record.id),
+                object_repr=record.pdf_filename,
+                project=record.project,
+                after={"pdf_sha256": record.pdf_sha256, "pdf_converter": converter},
+            )
+        except Exception:
+            record.pdf_file.delete(save=False)
+            raise
     return record
 
 
@@ -904,6 +921,7 @@ def request_export(project, report_type, actor):
         raise PermissionDenied("报告导出由申报企业申请。")
     if report_type not in enabled_report_types():
         raise ValidationError("报告类型无效。")
+    project = EvaluationProject.objects.select_for_update().get(pk=project.pk)
     blockers = request_blockers(project, report_type)
     if blockers:
         raise ValidationError(f"暂不能申请导出{TYPE_TITLES[report_type]}：{'；'.join(blockers)}。")
@@ -927,7 +945,7 @@ def approve_request(request, actor):
         raise PermissionDenied("导出申请由评价机构管理员审核。")
     if request.status != ReportRequest.STATUS_PENDING:
         raise ValidationError("该申请已处理，不能重复审核。")
-    record = generate_report(request.project, request.report_type, actor)
+    record = generate_report(request.project, request.report_type, actor, approval_id=request.pk)
     request.refresh_from_db()
     return record
 
@@ -945,7 +963,8 @@ def _mark_request_approved(request, actor, record):
 def reject_request(request, actor, reason):
     if not can_generate_report(actor):
         raise PermissionDenied("导出申请由评价机构管理员审核。")
-    if request.status != ReportRequest.STATUS_PENDING:
+    stored = ReportRequest.objects.select_for_update().get(pk=request.pk)
+    if stored.status != ReportRequest.STATUS_PENDING:
         raise ValidationError("该申请已处理，不能重复审核。")
     reason = (reason or "").strip()
     if not reason:

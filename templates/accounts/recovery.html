@@ -1,0 +1,48 @@
+{% load static %}<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>找回密码 — {{ system_name }}</title>
+  <link href="{% static 'css/tokens.css' %}" rel="stylesheet">
+  <link href="{% static 'css/app.css' %}" rel="stylesheet">
+</head>
+<body>
+  <main class="login-shell">
+    {% include "accounts/_auth_brand.html" %}
+    <section class="login-form-zone">
+      <div class="login-card">
+        {% if complete %}
+        <h2>密码已重置</h2>
+        {% elif sent %}
+        <h2>请查收邮件</h2>
+        <p>如果该邮箱已绑定启用的账号，您将收到一封重置邮件。链接一小时内有效。</p>
+        {% elif form %}
+        <h2>{% if validlink %}设置新密码{% else %}找回密码{% endif %}</h2>
+        <p class="sub">{% if validlink %}密码至少 8 位，包含字母和数字。{% else %}请输入账号登记的联系邮箱。{% endif %}</p>
+        <form method="post" class="form-grid">
+          {% csrf_token %}
+          {{ form.non_field_errors }}
+          {% for field in form %}
+          <div class="field">
+            <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {% if validlink %}
+            <input type="password" class="input" name="{{ field.name }}" id="{{ field.id_for_label }}" autocomplete="new-password" required>
+            {% else %}
+            <input type="email" class="input" name="email" id="{{ field.id_for_label }}" value="{{ field.value|default:'' }}" autocomplete="email" required>
+            {% endif %}
+            {% if field.errors %}<div role="alert" class="error">{{ field.errors|join:"；" }}</div>{% endif %}
+          </div>
+          {% endfor %}
+          <button class="btn primary" type="submit">{% if validlink %}保存新密码{% else %}发送重置链接{% endif %}</button>
+        </form>
+        {% else %}
+        <h2>重置链接已失效</h2>
+        <a href="{% url 'accounts:password_reset' %}">重新申请</a>
+        {% endif %}
+        <div class="auth-switch"><a class="btn secondary" href="{% url 'accounts:login' %}">返回登录</a></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

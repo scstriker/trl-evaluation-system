@@ -7,10 +7,11 @@
 
 from io import BytesIO
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 from docx import Document
@@ -149,6 +150,8 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        if not settings.ALLOW_SAMPLE_DATA:
+            raise CommandError("生产环境请用 createsuperuser 创建机构账号，禁止导入样例。")
         if not RuleItem.objects.filter(system=TRL).exists():
             call_command("import_rules", verbosity=0)
 

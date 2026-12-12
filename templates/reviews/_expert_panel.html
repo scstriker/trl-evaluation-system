@@ -37,7 +37,6 @@
         <span class="tag warning">{{ p.fails|length }} 条需整改</span>
         <span>截止 {{ r.rectify_due_at|date:"Y-m-d H:i" }}</span>
         {% if r.rectify_overdue %}<span class="tag warning">已逾期</span>{% endif %}
-        {% if is_owner %}<span class="hint">改完后在「逐级进度」中提交审核</span>{% endif %}
       </div>
       {% if r.feedback_summary %}<p class="small muted mt-0">终审意见：{{ r.feedback_summary }}</p>{% endif %}
       {% if is_admin %}
@@ -46,7 +45,7 @@
         <p class="mt-0 mb-0">这些条目所在的级别已退回企业。企业修改后重新提交审核；退回的级别全部重新提交后，可以再决定自行审核或请专家复评。</p>
       </details>
       {% else %}
-      <p class="small muted mt-0">同一级别中已通过专家评审的条目保持冻结；需整改条目可修改并补充佐证。</p>
+      <p class="small muted mt-0">仅需整改的条目可修改和补充佐证。</p>
       {% endif %}
       <div class="table-wrap">
         <table class="data data-table--compact rectify-table">

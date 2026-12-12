@@ -9,7 +9,7 @@ from pathlib import Path
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.urls import reverse
 from django.utils import timezone
 
@@ -186,9 +186,9 @@ def get_achieved_level(assessment, reviews=None):
     return achieved
 
 
-def _level_counts(assessment):
-    rows = (
-        assessment.items.values("level")
+def level_totals(items):
+    return (
+        items.values("assessment_id", "level")
         .annotate(
             total=Count("id"),
             unevaluated=Count("id", filter=Q(result=CheckItem.RESULT_UNEVALUATED)),
@@ -196,9 +196,12 @@ def _level_counts(assessment):
             not_satisfied=Count("id", filter=Q(result=CheckItem.RESULT_NOT_SATISFIED)),
             not_applicable=Count("id", filter=Q(result=CheckItem.RESULT_NOT_APPLICABLE)),
         )
-        .order_by("level")
+        .order_by()
     )
-    return {row["level"]: row for row in rows}
+
+
+def _level_counts(assessment):
+    return {row["level"]: row for row in level_totals(assessment.items.all())}
 
 
 def _review_state(assessment, level, reviews):
@@ -248,15 +251,15 @@ def get_level_states(assessment, reviews=None, counts=None):
     return states
 
 
-def get_scope_stats(assessment):
+def get_scope_stats(assessment, levels=None):
     """目标等级以内条目的填写进度（列表进度条与 KPI 使用）。"""
-    counts = assessment.items.filter(level__lte=assessment.target_level).aggregate(
-        total=Count("id"),
-        unevaluated=Count("id", filter=Q(result=CheckItem.RESULT_UNEVALUATED)),
-        satisfied=Count("id", filter=Q(result=CheckItem.RESULT_SATISFIED)),
-        not_satisfied=Count("id", filter=Q(result=CheckItem.RESULT_NOT_SATISFIED)),
-        not_applicable=Count("id", filter=Q(result=CheckItem.RESULT_NOT_APPLICABLE)),
-    )
+    if levels is None:
+        levels = _level_counts(assessment)
+    counts = dict.fromkeys(("total", "unevaluated", "satisfied", "not_satisfied", "not_applicable"), 0)
+    for level, stats in levels.items():
+        if level <= assessment.target_level:
+            for key in counts:
+                counts[key] += stats[key]
     counts["completed"] = counts["total"] - counts["unevaluated"]
     counts["percent"] = round(counts["completed"] * 100 / counts["total"]) if counts["total"] else 0
     return counts
@@ -331,28 +334,36 @@ def get_returned_levels(assessment, reviews=None):
 
 def get_attention_items(assessment, levels):
     """提交 / 审核前的提醒（不阻断）：自评满足但未挂佐证、自评不满足的条目。"""
-    items = list(
-        assessment.items.filter(level__in=levels).prefetch_related("evidence_files").order_by("level", "track", "seq")
-    )
-    no_evidence = [item for item in items if item.result == CheckItem.RESULT_SATISFIED and not item.active_evidence_count]
-    not_satisfied = [item for item in items if item.result == CheckItem.RESULT_NOT_SATISFIED]
+    from apps.evidence.models import EvidenceFile
+
+    active_files = EvidenceFile.objects.filter(check_item_id=OuterRef("pk"), is_deleted=False)
+    candidates = assessment.items.filter(level__in=levels)
+    flagged = candidates.filter(
+        Q(result=CheckItem.RESULT_NOT_SATISFIED) | (Q(result=CheckItem.RESULT_SATISFIED) & ~Exists(active_files))
+    ).only("id", "assessment_id", "level", "track", "seq", "result").order_by("level", "track", "seq")
+    no_evidence = [item for item in flagged if item.result == CheckItem.RESULT_SATISFIED]
+    not_satisfied = [item for item in flagged if item.result == CheckItem.RESULT_NOT_SATISFIED]
     return {"no_evidence": no_evidence, "not_satisfied": not_satisfied}
 
 
 def next_step(assessment, for_admin):
+    from apps.reviews.services import round_step
+
+    return next_step_from_state(
+        assessment, for_admin, get_pending_target_request(assessment), round_step(assessment, for_admin),
+        get_reviews(assessment), _level_counts(assessment),
+    )
+
+
+def next_step_from_state(assessment, for_admin, pending_target, step, reviews, counts):
     """列表“下一步”提示：(文字, 标签色)。"""
     sys = assessment.sys
-    pending_target = get_pending_target_request(assessment)
     if for_admin and pending_target:
         return f"目标等级调整待审核：{sys.abbr} {pending_target.from_level} → {sys.abbr} {pending_target.to_level}", "warning"
     if assessment.status == Assessment.STATUS_REPORTED:
         return ("报告已出具" if for_admin else "报告已出具，可下载"), "success"
-    from apps.reviews.services import round_step
-
-    step = round_step(assessment, for_admin)
     if step:
         return step
-    reviews = get_reviews(assessment)
     achieved = get_achieved_level(assessment, reviews)
     if achieved >= assessment.target_level:
         return ("已全部通过，可生成报告" if for_admin else "已全部审核通过，等待出具报告"), "success"
@@ -366,7 +377,7 @@ def next_step(assessment, for_admin):
         return "企业填写中", "neutral"
     if returned:
         return f"第 {format_levels(returned)} 级被退回，请按审核意见修改后重新提交", "warning"
-    plan = get_submit_plan(assessment, reviews)
+    plan = get_submit_plan(assessment, reviews, counts)
     if plan:
         first = plan[0]
         if first["missing"]:
@@ -820,14 +831,20 @@ def can_admin_edit_text(assessment, level, reviews=None):
     if assessment.status != Assessment.STATUS_IN_PROGRESS:
         return False
     reviews = get_reviews(assessment) if reviews is None else reviews
-    return _review_state(assessment, level, reviews) in ADMIN_EDITABLE_STATES
+    state = _review_state(assessment, level, reviews)
+    if state == STATE_SUBMITTED:
+        from apps.reviews.services import level_overrides
+
+        if level in level_overrides(assessment):
+            return False
+    return state in ADMIN_EDITABLE_STATES
 
 
 @transaction.atomic
 def admin_edit_item_text(item, actor, statement, support_info):
     _ensure_reviewer(actor)
     if not can_admin_edit_text(item.assessment, item.level):
-        raise ValidationError("只能修改已提交、已通过或已退回级别的条目；已出报告的评价需先重新开放。")
+        raise ValidationError("只能修改已提交、已通过或已退回的条目。专家评审期间对应级别冻结，已出报告的评价需先重新开放。")
     statement = (statement or "").strip()
     support_info = (support_info or "").strip()
     if item.result != CheckItem.RESULT_UNEVALUATED and not statement:

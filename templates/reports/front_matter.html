@@ -42,7 +42,7 @@
     </div>
 
     <div class="flex" style="justify-content:flex-end;margin-top:var(--space-5)">
-      <a class="btn secondary" href="{% url 'reports:report_preview' project.id %}?type={{ report_type }}">返回报告预览</a>
+      <a class="btn secondary" href="{% url 'reports:report_preview' project.id %}?type={{ report_type }}&amp;draft=1">返回报告预览</a>
       <button class="btn primary" type="submit">保存封面扉页</button>
     </div>
   </form>

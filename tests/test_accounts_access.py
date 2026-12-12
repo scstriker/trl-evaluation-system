@@ -1,7 +1,9 @@
 import re
+from urllib.parse import urlsplit
 
 import pytest
 from django.contrib.auth.models import User
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from apps.accounts import captcha
@@ -38,6 +40,29 @@ def test_credit_code_checksum():
     assert is_valid_credit_code(VALID_CODE)
     assert not is_valid_credit_code(WRONG_CODE)
     assert not is_valid_credit_code("123")
+
+
+def test_server_registration_and_one_use_recovery(client, admin_user, settings):
+    settings.REQUIRE_ACCOUNT_EMAIL = True
+    missing = client.post("/register/", _register_payload(client))
+    assert "email" in missing.context["form"].errors
+    address = "office@example.org"
+    client.post("/register/", _register_payload(client, email=address))
+    profile = EnterpriseProfile.objects.get(user__username="gamma01")
+    assert profile.user.email == address
+    assert client.post("/password/reset/", {"email": address}).url == "/password/sent/"
+    assert not mail.outbox
+    client.force_login(admin_user)
+    client.post(f"/users/{profile.pk}/approve/")
+    client.logout()
+    assert client.post("/password/reset/", {"email": address}).url == "/password/sent/"
+    link = urlsplit(re.search(r"https?://\S+", mail.outbox[0].body).group()).path
+    target = client.get(link).url
+    invalid = client.post(target, {"new_password1": "short", "new_password2": "short"})
+    assert "new_password1" in invalid.context["form"].errors
+    assert client.post(target, {"new_password1": "NewPassword2", "new_password2": "NewPassword2"}).url == "/password/complete/"
+    assert not client.get(link).context["validlink"]
+    assert client.login(username="gamma01", password="NewPassword2")
 
 
 def test_register_then_pending_login_then_approve(client, rules, admin_user):

@@ -1,0 +1,31 @@
+{% for block in blocks %}
+  {% if block.kind == 'h1' %}<h2>{{ block.text }}</h2>
+  {% elif block.kind == 'h2' %}<h3>{{ block.text }}</h3>
+  {% elif block.kind == 'h3' %}<h4>{{ block.text }}</h4>
+  {% elif block.kind == 'p' %}<p{% if block.muted %} class="muted"{% endif %}>{% if block.strong %}<strong>{{ block.text|linebreaksbr }}</strong>{% else %}{{ block.text|linebreaksbr }}{% endif %}</p>
+  {% elif block.kind == 'caption' %}<div class="tbl-cap">{{ block.text }}</div>
+  {% elif block.kind == 'table' %}
+  <div class="table-wrap">
+  <table class="data">
+    {% if block.info %}
+    <tbody>{% for row in block.rows %}<tr><th style="width:200px">{{ row.0 }}</th><td>{{ row.1 }}</td></tr>{% endfor %}</tbody>
+    {% else %}
+    <thead><tr>{% for h in block.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in block.rows %}<tr>{% for cell in row %}<td>{{ cell|linebreaksbr }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    {% endif %}
+  </table>
+  </div>
+  {% elif block.kind == 'team' %}
+  <div class="table-wrap">
+  <table class="data team-report">
+    <tbody>
+      {% for label, rows in block.groups %}
+      <tr class="group-row"><th colspan="{{ block.headers|length }}">{{ label }}</th></tr>
+      <tr class="head-row">{% for h in block.headers %}<th>{{ h }}</th>{% endfor %}</tr>
+      {% for row in rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+{% endfor %}

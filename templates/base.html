@@ -7,6 +7,7 @@
   <title>{% block title %}{{ system_name }}{% endblock %} — {{ system_name }}</title>
   <link href="{% static 'css/tokens.css' %}" rel="stylesheet">
   <link href="{% static 'css/app.css' %}" rel="stylesheet">
+  {% block extra_head %}{% endblock %}
 </head>
 <body {% block body_attrs %}{% endblock %}>
   <header class="app-header" role="banner">
@@ -43,7 +44,7 @@
         <svg class="icon" viewBox="0 0 24 24"><path d="M10.3 4.3c.4-1.8 3-1.8 3.4 0a1.7 1.7 0 0 0 2.6 1.1c1.5-.9 3.3.8 2.4 2.4a1.7 1.7 0 0 0 1 2.5c1.8.4 1.8 3 0 3.4a1.7 1.7 0 0 0-1 2.6c.9 1.5-.9 3.3-2.4 2.4a1.7 1.7 0 0 0-2.6 1c-.4 1.8-3 1.8-3.4 0a1.7 1.7 0 0 0-2.5-1c-1.6.9-3.3-.9-2.4-2.4a1.7 1.7 0 0 0-1.1-2.6c-1.8-.4-1.8-3 0-3.4a1.7 1.7 0 0 0 1.1-2.5c-.9-1.6.8-3.3 2.4-2.4a1.7 1.7 0 0 0 2.5-1.1z"/><path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0-6 0"/></svg>
       </a>
       {% endif %}
-      <a class="who" href="{% url 'accounts:account' %}" title="账号信息">{{ current_display_name }}{% if current_role_label %} · {{ current_role_label }}{% endif %}</a>
+      <a class="who" href="{% url 'accounts:account' %}" title="{{ current_display_name }} · 账号信息">{{ current_display_name }}</a>
       <button class="btn sm secondary on-gradient" type="button" data-modal-open="logout-modal">退出</button>
     </div>
     {% endif %}

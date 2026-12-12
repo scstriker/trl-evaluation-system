@@ -1,0 +1,79 @@
+x-application: &application
+  image: trl-evaluation:local
+  environment:
+    TRL_DOMAIN: ${TRL_DOMAIN:?}
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    SMTP_HOST: ${SMTP_HOST:?}
+    SMTP_PORT: ${SMTP_PORT:-465}
+    SMTP_USER: ${SMTP_USER:?}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:?}
+    SMTP_FROM: ${SMTP_FROM:-}
+  volumes:
+    - media:/srv/media
+
+services:
+  db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: trl
+      POSTGRES_DB: trl
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "trl", "-d", "trl"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  init:
+    <<: *application
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sh", "-ec", "python manage.py migrate --noinput && python manage.py import_rules"]
+
+  web:
+    <<: *application
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/login/', headers={'Host': os.environ['TRL_DOMAIN'], 'X-Forwarded-Proto': 'https'}), timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    <<: *application
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    command: ["python", "manage.py", "run_notifications"]
+
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      TRL_DOMAIN: ${TRL_DOMAIN:?}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+
+volumes:
+  database:
+  media:
+  certificates:

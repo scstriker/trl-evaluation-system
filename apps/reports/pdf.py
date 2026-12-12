@@ -101,17 +101,22 @@ def _convert_with_libreoffice(docx_path, pdf_path):
     soffice = _soffice_path()
     if not soffice:
         raise PdfError("未找到 LibreOffice。")
+    uno_python = getattr(settings, "LIBREOFFICE_PYTHON", None)
     try:
-        subprocess.run(
-            [soffice, "--headless", "--convert-to", "pdf", "--outdir", str(pdf_path.parent), str(docx_path)],
-            check=True,
-            timeout=180,
-            capture_output=True,
-        )
+        profile_uri = (docx_path.parent / "lo-profile").resolve().as_uri()
+        if uno_python:
+            helper = Path(__file__).with_name("export_pdf.py")
+            command = [uno_python, str(helper), str(docx_path), str(pdf_path)]
+        else:
+            command = [
+                soffice, f"-env:UserInstallation={profile_uri}", "--headless",
+                "--convert-to", "pdf", "--outdir", str(pdf_path.parent), str(docx_path),
+            ]
+        subprocess.run(command, check=True, timeout=180, capture_output=True)
     except (subprocess.SubprocessError, OSError) as exc:
         raise PdfError(f"调用 LibreOffice 转换失败：{exc}") from exc
     produced = pdf_path.parent / (docx_path.stem + ".pdf")
-    if produced != pdf_path:
+    if not uno_python and produced != pdf_path:
         produced.replace(pdf_path)
 
 
@@ -134,6 +139,11 @@ def convert(docx_bytes, converter=None):
             _convert_with_libreoffice(docx_path, pdf_path)
         if not pdf_path.exists():
             raise PdfError("转换后没有得到 PDF 文件。")
-        return docx_path.read_bytes(), pdf_path.read_bytes(), converter
+        pdf_bytes = pdf_path.read_bytes()
+        if not pdf_bytes.startswith(b"%PDF-"):
+            raise PdfError("转换未产生有效的 PDF 文件。")
+        return docx_path.read_bytes(), pdf_bytes, converter
+    except OSError as exc:
+        raise PdfError(f"报告转换文件读写失败：{exc}") from exc
     finally:
         shutil.rmtree(workdir, ignore_errors=True)

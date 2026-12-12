@@ -1,11 +1,18 @@
 """企业模板上传与报告 Word 合并。"""
 
 from io import BytesIO
+from zipfile import ZipFile
 
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.opc.packuri import PackURI
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.parts.image import ImagePart
+from lxml import etree
 from PIL import Image
 
 from apps.reports import enterprise_docs
@@ -44,7 +51,6 @@ def test_enterprise_upload_rejects_non_docx(enterprise, admin_user):
 
 
 def test_append_docx_preserves_inline_image():
-    from docx.opc.constants import RELATIONSHIP_TYPE as RT
     from docx.shared import Inches
 
     buf = BytesIO()
@@ -63,6 +69,58 @@ def test_append_docx_preserves_inline_image():
     merged = Document(out)
     assert "证据截图" in "\n".join(p.text for p in merged.paragraphs)
     assert any(rel.reltype == RT.IMAGE for rel in merged.part.rels.values())
+
+
+_SVG_BLIP = "{http://schemas.microsoft.com/office/drawing/2016/SVG/main}svgBlip"
+
+
+def _illustrated_docx(color, copies=1):
+    """与 Word 一样，同时引用原始 SVG 和兼容旧版的 PNG。"""
+    doc = Document()
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">'
+        f'<rect width="8" height="8" fill="{color}"/></svg>'
+    ).encode()
+    vector = ImagePart(PackURI("/word/media/image2.svg"), "image/svg+xml", svg)
+    png = BytesIO()
+    Image.new("RGB", (8, 8), color).save(png, format="PNG")
+    for _ in range(copies):
+        picture = doc.add_picture(png)
+        blip = picture._inline.find(".//" + qn("a:blip"))
+        extensions = etree.SubElement(blip, qn("a:extLst"))
+        ext = etree.SubElement(extensions, qn("a:ext"), uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}")
+        etree.SubElement(ext, _SVG_BLIP).set(qn("r:embed"), doc.part.relate_to(vector, RT.IMAGE))
+    buf = BytesIO()
+    doc.save(buf)
+    return buf.getvalue(), (png.getvalue(), svg)
+
+
+def test_merge_preserves_svg_and_fallback_despite_matching_names_and_ids():
+    shell, seal = _illustrated_docx("red")
+    source, diagram = _illustrated_docx("blue", copies=2)
+    merged = docx_merge.append_enterprise_part(shell, source, use_word_com=False)
+    with ZipFile(BytesIO(merged)) as archive:
+        media = [name for name in archive.namelist() if name.startswith("word/media/")]
+        assert len(media) == len(set(media)) == 4
+    doc = Document(BytesIO(merged))
+    illustrations = []
+    for blip in doc.element.body.iter(qn("a:blip")):
+        png, svg = (doc.part.related_parts[node.get(qn("r:embed"))] for node in (blip, blip.find(".//" + _SVG_BLIP)))
+        assert svg.content_type == "image/svg+xml" and svg.partname.ext == "svg"
+        illustrations.append((png.blob, svg.blob))
+    assert illustrations == [seal, diagram, diagram]
+
+
+def test_merge_rejects_missing_relationship_instead_of_reusing_target_id():
+    shell, _ = _illustrated_docx("red")
+    source = Document()
+    drawing = OxmlElement("w:drawing")
+    etree.SubElement(drawing, qn("a:blip")).set(qn("r:embed"), "rId9")
+    source.add_paragraph().add_run()._r.append(drawing)
+    buf = BytesIO()
+    source.save(buf)
+    with pytest.raises(ValidationError, match="rId9"):
+        docx_merge.append_enterprise_part(shell, buf.getvalue(), use_word_com=False)
 
 
 def test_appendix_chapter_matches_report_depth(enterprise, admin_user):

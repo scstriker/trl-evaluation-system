@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{{ version.get_report_type_display }} V{{ version.version }} · {{ version.project.name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/report-delivery.css' %}">{% endblock %}
+
+{% block content %}
+<div class="page report-delivery">
+  <div class="report-row report-version-bar no-print">
+    <a href="{% url 'reports:report_preview' version.project_id %}?type={{ version.report_type }}">← 返回评价报告</a>
+    <strong>V{{ version.version }} · 正文预览</strong>
+    <div class="report-actions">
+      <a class="btn primary" href="{% url 'reports:download_report' version.id %}">下载 Word</a>
+      <button class="btn secondary" type="button" onclick="window.print()">打印预览</button>
+    </div>
+  </div>
+  <div class="report-sheet">
+    {% include "reports/_report_blocks.html" %}
+  </div>
+</div>
+{% endblock %}

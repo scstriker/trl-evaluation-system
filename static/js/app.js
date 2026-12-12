@@ -147,5 +147,5 @@
     setTimeout(function () { openModal(auto); }, 120);
   }
 
-  window.TRL = { openModal: openModal };
+  window.TRL = { openModal: openModal, closeModal: closeModal };
 })();

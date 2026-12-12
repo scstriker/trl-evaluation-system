@@ -204,29 +204,33 @@ def level_overrides(assessment):
 def round_step(assessment, for_admin):
     """项目列表“下一步”：专家评审进行中或整改中时的提示；没有这类轮次时返回 None。"""
     review_round = open_round(assessment) or rectifying_round(assessment)
+    assignments = active_assignments(review_round) if review_round and for_admin else []
+    failures = review_round.items.filter(final_result=FAIL).count() if review_round and review_round.status == ReviewRound.STATUS_RECTIFYING else 0
+    return round_step_from_state(review_round, for_admin, assignments, failures)
+
+
+def round_step_from_state(review_round, for_admin, assignments, failures):
     if review_round is None:
         return None
     n = review_round.number
     if review_round.status == ReviewRound.STATUS_ASSIGNING:
         if for_admin:
-            return f"第 {n} 轮专家评审：待分配专家（还差 {len(free_slots(review_round))} 位）", "warning"
+            return f"第 {n} 轮专家评审：待分配专家（还差 {len(SLOTS) - len(assignments)} 位）", "warning"
         return "评价机构正在安排专家评审", "info"
     if review_round.status == ReviewRound.STATUS_REVIEWING:
         if for_admin:
-            active = active_assignments(review_round)
-            done = sum(1 for a in active if a.status == ExpertAssignment.STATUS_SUBMITTED)
-            overdue = sum(1 for a in active if a.is_overdue)
+            done = sum(1 for a in assignments if a.status == ExpertAssignment.STATUS_SUBMITTED)
+            overdue = sum(1 for a in assignments if a.is_overdue)
             text = f"第 {n} 轮专家评审中（已提交 {done}/3）"
             return (text + f"，{overdue} 位逾期", "warning") if overdue else (text, "info")
         return "专家评审中", "info"
     if review_round.status == ReviewRound.STATUS_RULING:
         return (f"第 {n} 轮专家意见已齐，待终审", "warning") if for_admin else ("专家评审中", "info")
     due = timezone.localtime(review_round.rectify_due_at)
-    count = review_round.items.filter(final_result=FAIL).count()
     if for_admin:
         late = review_round.rectify_overdue
-        return f"专家评审后整改中（{count} 条），截止 {due:%m-%d}" + ("（已逾期）" if late else ""), "warning" if late else "neutral"
-    return f"需整改 {count} 条，请于 {due:%m-%d} 前修改后重新提交审核", "warning"
+        return f"专家评审后整改中（{failures} 条），截止 {due:%m-%d}" + ("（已逾期）" if late else ""), "warning" if late else "neutral"
+    return f"需整改 {failures} 条，请于 {due:%m-%d} 前修改后重新提交审核", "warning"
 
 
 # ---------------------------------------------------------------------------
@@ -759,11 +763,14 @@ def save_opinions(assignment, actor, data, submit=False):
     return assignment
 
 
-def opinion_gaps(assignment):
+def opinion_gaps(assignment, items=None, opinions=None):
     """提交前检查：未给结论的条目、判不通过但没写满足情况评价或支撑材料评价的条目。"""
-    opinions = opinions_by_item(assignment)
+    if opinions is None:
+        opinions = opinions_by_item(assignment)
+    if items is None:
+        items = task_items(assignment)
     missing, unexplained = [], []
-    for round_item in task_items(assignment):
+    for round_item in items:
         opinion = opinions.get(round_item.id)
         if not opinion or not opinion.verdict:
             missing.append(round_item)
@@ -1179,7 +1186,6 @@ def panel_context(assessment, user, admin, owner):
     blockers = start_blockers(assessment) if admin else []
     context = {
         "round": review_round,
-        "rounds_count": assessment.review_rounds.count(),
         "slots_filled": 0,
         "submitted_count": 0,
         "fails": [],
@@ -1188,15 +1194,17 @@ def panel_context(assessment, user, admin, owner):
         "start_blockers": blockers,
         "scope_count": expert_scope(assessment).count() if admin and not blockers else 0,
         "previous_experts": previous_experts(assessment) if admin and not blockers else [],
-        "review_days": SystemConfig.get().expert_review_days,
+        "review_days": SystemConfig.get().expert_review_days if admin and not blockers else None,
     }
     if review_round is None:
         return context
-    active = active_assignments(review_round)
-    context["slots_filled"] = len(active)
-    context["submitted_count"] = sum(1 for a in active if a.status == ExpertAssignment.STATUS_SUBMITTED)
-    if admin:
+    if admin and review_round.status in ReviewRound.LOCKED_STATUSES:
+        active = active_assignments(review_round)
+        context["slots_filled"] = len(active)
+        context["submitted_count"] = sum(1 for a in active if a.status == ExpertAssignment.STATUS_SUBMITTED)
         context["assignments"] = active
+    elif review_round.status == ReviewRound.STATUS_ASSIGNING:
+        context["slots_filled"] = review_round.assignments.filter(status__in=ExpertAssignment.ACTIVE_STATUSES).count()
     if review_round.status == ReviewRound.STATUS_RECTIFYING:
         context["fails"] = list(
             review_round.items.filter(final_result=FAIL).select_related("check_item").order_by("check_item__order_index")

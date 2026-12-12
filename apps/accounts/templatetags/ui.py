@@ -7,7 +7,6 @@ register = template.Library()
 
 @register.filter
 def who(user):
-    """显示操作人：企业用户显示企业名称，管理员显示账号。"""
     return display_name(user)
 
 

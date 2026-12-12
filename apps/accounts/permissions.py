@@ -11,8 +11,9 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.http import Http404
 
-ROLE_ADMIN_LABEL = "管理员"
-ROLE_ENTERPRISE_LABEL = "企业用户"
+ISSUER_NAME = "机械工业仪器仪表综合技术经济研究所"
+ROLE_ADMIN_LABEL = "评价机构"
+ROLE_ENTERPRISE_LABEL = "企业"
 ROLE_EXPERT_LABEL = "评审专家"
 
 
@@ -39,9 +40,11 @@ def role_label(user):
 
 
 def display_name(user):
-    """页眉与留痕中显示的名称：企业用户显示企业名，专家显示姓名，管理员显示账号。"""
+    """页眉与留痕使用机构和企业全称、专家姓名。"""
     if user is None:
         return "系统"
+    if is_admin(user):
+        return ISSUER_NAME
     if hasattr(user, "enterprise"):
         return user.enterprise.company_name
     if hasattr(user, "expert_profile"):

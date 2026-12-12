@@ -1,4 +1,5 @@
 from io import BytesIO
+from unittest.mock import patch
 
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -6,8 +7,11 @@ from docx import Document
 
 from apps.evaluations import services
 from apps.evaluations.models import Assessment, EvaluationTeamMember
-from apps.reports.models import Report
-from apps.reports.services import generate_report, report_availability
+from apps.reports import pdf
+from apps.reports.models import Report, ReportRequest
+from apps.reports.services import (
+    approve_request, generate_report, make_report_pdf, reject_request, report_availability, request_export,
+)
 from apps.rules.systems import MRL, TRL
 from tests.test_core_flow import fill, make_project
 from tests.report_enterprise_fixtures import seed_enterprise_report_files
@@ -112,3 +116,65 @@ def test_report_preview_tabs_render(client, enterprise, admin_user, mrl_rules):
     for report_type in ("trl", "mrl", "combined"):
         response = client.get(f"/reports/projects/{project.id}/?type={report_type}")
         assert response.status_code == 200
+
+
+def test_issued_versions_are_isolated_from_drafts(client, enterprise, admin_user, other_enterprise, mrl_rules):
+    project = make_project(enterprise, targets={TRL: 1, MRL: 1})
+    _team(project)
+    _complete(project.get_assessment(TRL), enterprise, admin_user)
+    _complete(project.get_assessment(MRL), enterprise, admin_user)
+    seed_enterprise_report_files(project, enterprise, overview_extra="首次归档内容")
+    first = generate_report(project, TRL, admin_user)
+    seed_enterprise_report_files(project, enterprise, overview_extra="第二次归档内容")
+    with patch.object(pdf, "convert", side_effect=pdf.PdfError("转换超时")):
+        latest = generate_report(project, TRL, admin_user)
+    mrl_report = generate_report(project, MRL, admin_user)
+    seed_enterprise_report_files(project, enterprise, overview_extra="未审核的新材料")
+    client.force_login(enterprise)
+    url = f"/reports/projects/{project.id}/?type=trl"
+    with patch("apps.reports.services.build_report", side_effect=AssertionError("首屏不应加载报告正文")):
+        page = client.get(url).content.decode()
+        assert page.index(f"/reports/{latest.id}/download/") < page.index(f"/reports/{first.id}/download/")
+        assert "V2" in page and "历史版本" in page and "下载 PDF" not in page
+        assert str(mrl_report.id) not in page
+        listing = client.get("/reports/").content.decode()
+        assert str(first.id) not in listing and str(latest.id) in listing and str(mrl_report.id) in listing
+    assert "未审核的新材料" in client.get(f"{url}&draft=1").content.decode()
+    preview = client.get(f"/reports/{first.id}/preview/").content.decode()
+    assert "首次归档内容" in preview and "未审核的新材料" not in preview and "第二次归档内容" not in preview
+
+    pdf_bytes = b"%PDF-1.7\n"
+    with patch.object(pdf, "convert", return_value=(b"", pdf_bytes, pdf.LIBREOFFICE)):
+        client.post(f"/reports/{latest.id}/make-pdf/")
+        assert not Report.objects.get(pk=latest.pk).pdf_file
+        client.force_login(admin_user)
+        client.post(f"/reports/{latest.id}/make-pdf/")
+        with pytest.raises(ValidationError, match="已有 PDF"):
+            make_report_pdf(latest, admin_user)
+    client.force_login(enterprise)
+    page = client.get(url).content.decode()
+    assert f"/reports/{latest.id}/download.pdf" in page and f"/reports/{first.id}/download.pdf" not in page
+    assert f"/reports/{latest.id}/download.pdf" in client.get("/reports/").content.decode()
+    response = client.get(f"/reports/{latest.id}/preview/")
+    assert response["Content-Disposition"].startswith("inline")
+    assert b"".join(response.streaming_content) == pdf_bytes
+    client.force_login(other_enterprise)
+    for path in (f"/reports/{first.id}/preview/", f"/reports/{latest.id}/preview/", f"/reports/{latest.id}/download.pdf"):
+        assert client.get(path).status_code == 404
+
+
+def test_processed_request_cannot_issue_a_second_version(enterprise, admin_user):
+    project = make_project(enterprise, targets={TRL: 1})
+    _team(project)
+    _complete(project.get_assessment(TRL), enterprise, admin_user)
+    seed_enterprise_report_files(project, enterprise)
+    request = request_export(project, TRL, enterprise)
+    stale = ReportRequest.objects.get(pk=request.pk)
+    approve_request(request, admin_user)
+    with pytest.raises(ValidationError, match="已处理"):
+        approve_request(stale, admin_user)
+    with pytest.raises(ValidationError, match="已处理"):
+        reject_request(stale, admin_user, "重复审核")
+    assert project.reports.count() == 1
+    stale.refresh_from_db()
+    assert stale.status == ReportRequest.STATUS_APPROVED

@@ -85,13 +85,14 @@
     <form method="post" action="{% url 'experts:expert_import' %}" enctype="multipart/form-data">
       {% csrf_token %}
       <div class="modal-body form-grid">
-        <p class="mt-0 mb-0">第一行为表头。系统按“姓名 + 工作单位”判断是否已有该专家：已有的更新档案，没有的开通新账号（初始密码 Trl@2026）。</p>
+        <p class="mt-0 mb-0">第一行为表头。姓名和工作单位相同的专家会更新档案。{% if require_email %}新专家将收到设置密码的邮件。{% endif %}</p>
         <table class="data small">
           <thead><tr><th>列名</th><th>说明</th></tr></thead>
           <tbody>
             <tr><td>姓名、工作单位</td><td>必填</td></tr>
             <tr><td>专业领域</td><td>必填，须与技术领域名称一致：{% for s in specialties %}{{ s.name }}{% if not forloop.last %}、{% endif %}{% endfor %}</td></tr>
-            <tr><td>职称、职务、是否在职、手机、邮箱</td><td>可选。“是否在职”填“否”表示不在职</td></tr>
+            <tr><td>邮箱</td><td>{% if require_email %}必填{% else %}选填{% endif %}，用于接收任务通知和找回密码</td></tr>
+            <tr><td>职称、职务、是否在职、手机</td><td>可选。“是否在职”填“否”表示不在职</td></tr>
             <tr><td>专家标识（或专家标签1～3）</td><td>可选，最多 3 个</td></tr>
             <tr><td>简介、研究方向、代表成果、教育与任职经历、个人网站</td><td>可选。代表成果和经历可在单元格内换行，每行一项</td></tr>
             <tr><td>账号</td><td>可选，留空则按 expert01、expert02…顺延</td></tr>

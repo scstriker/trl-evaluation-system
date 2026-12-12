@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -46,6 +47,7 @@ def expert_list(request):
             "total": ExpertProfile.objects.count(),
             "sample_count": ExpertProfile.objects.filter(is_sample=True).count(),
             "import_form": ExpertImportForm(),
+            "require_email": settings.REQUIRE_ACCOUNT_EMAIL,
             "active_nav": "experts",
         },
     )
@@ -60,12 +62,14 @@ def expert_create(request):
         except ValidationError as exc:
             form.add_error(None, _errors(exc))
         else:
-            messages.success(
-                request,
-                f"已开通评审专家账号 {profile.user.username}（一次性初始密码 {profile.initial_password}），请告知专家登录后修改密码。",
-            )
+            if settings.REQUIRE_ACCOUNT_EMAIL:
+                messages.success(request, f"已开通账号 {profile.user.username}，专家将收到设置密码的邮件。")
+            else:
+                messages.success(request, f"已开通评审专家账号 {profile.user.username}，初始密码 {profile.initial_password}。")
             return redirect("experts:expert_detail", pk=profile.pk)
-    return render(request, "experts/expert_form.html", {"form": form, "active_nav": "experts"})
+    return render(request, "experts/expert_form.html", {
+        "form": form, "active_nav": "experts", "require_email": settings.REQUIRE_ACCOUNT_EMAIL,
+    })
 
 
 @admin_required
@@ -123,7 +127,9 @@ def expert_import(request):
         messages.error(request, _errors(exc))
         return redirect("experts:expert_list")
     text = f"导入完成：新增 {created} 位专家，更新 {updated} 位。"
-    if new_passwords:
+    if new_passwords and settings.REQUIRE_ACCOUNT_EMAIL:
+        text += " 新专家将收到设置密码的邮件。"
+    elif new_passwords:
         pwd_hint = "；".join(f"{u}：{p}" for u, p in new_passwords[:8])
         if len(new_passwords) > 8:
             pwd_hint += f"……等 {len(new_passwords)} 个账号"

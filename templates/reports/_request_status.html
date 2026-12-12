@@ -1,0 +1,11 @@
+{% if pending_request %}
+  <p class="report-status">
+    <strong>{% if is_admin %}导出申请待审核{% else %}导出申请审核中{% endif %}</strong>
+    V{{ next_version }} · {{ pending_request.requested_at|date:"Y-m-d H:i" }} 提交
+  </p>
+{% elif last_request.status == 'rejected' %}
+  <p class="report-status report-status--rejected">
+    <strong>报告导出申请未通过</strong>
+    {{ last_request.reject_reason }}（{{ last_request.reviewed_at|date:"Y-m-d" }}）
+  </p>
+{% endif %}

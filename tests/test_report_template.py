@@ -1,6 +1,7 @@
 """第三轮：按固定模板生成报告（前置信息、系统章节拼接、印章、打开时刷新目录、PDF 转换）。"""
 
 from io import BytesIO
+from zipfile import ZipFile
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -9,7 +10,8 @@ from docx.oxml.ns import qn
 from docxtpl import DocxTemplate
 
 from apps.accounts.models import SystemConfig
-from apps.reports import docx_render, pdf
+from apps.reports import docx_merge, docx_render, pdf
+from apps.reports.enterprise_docs import template_path
 from apps.reports import services as report_services
 from apps.reports.models import Report, ReportModule
 from apps.rules.systems import TRL
@@ -93,6 +95,22 @@ def test_seal_image_is_floating(enterprise, admin_user, client):
     assert "（盖章）" not in _docx_text(record)
 
 
+def test_enterprise_images_and_seal_keep_distinct_parts():
+    shell = Document()
+    seal = _png()
+    shell.add_picture(BytesIO(seal))
+    package = template_path("package")
+    with ZipFile(package) as source:
+        illustration = source.read("word/media/image1.png")
+    docx_merge.append_docx_file(shell, package)
+    merged = BytesIO()
+    shell.save(merged)
+    with ZipFile(merged) as result:
+        assert len(result.namelist()) == len(set(result.namelist()))
+        images = [result.read(name) for name in result.namelist() if name.startswith("word/media/")]
+        assert seal in images and illustration in images
+
+
 def test_preview_blocks_match_template_structure(client, enterprise, admin_user):
     from tests.report_enterprise_fixtures import seed_enterprise_report_files
 
@@ -146,6 +164,17 @@ def test_make_pdf_without_converter_shows_error(client, enterprise, admin_user):
     record.refresh_from_db()
     assert not record.pdf_file
     assert client.get(f"/reports/{record.id}/download.pdf").status_code == 404
+
+
+@pytest.mark.skipif(not pdf._soffice_path(), reason="本机没有 LibreOffice")
+def test_real_libreoffice_conversion(settings, enterprise, admin_user):
+    settings.REPORT_PDF_CONVERTER = "libreoffice"
+    project = _ready_project(enterprise, admin_user)
+    _fill_front(project)
+    record = report_services.generate_report(project, Report.TYPE_TRL, admin_user)
+    assert record.pdf_converter == "libreoffice" and record.pdf_sha256
+    assert record.pdf_file.read(5) == b"%PDF-"
+    assert "企业概况独有正文XYZ" in _docx_text(record)
 
 
 @pytest.mark.skipif(not pdf._word_installed(), reason="本机没有 Microsoft Word")

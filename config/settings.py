@@ -64,6 +64,11 @@ DATABASES = {
 }
 
 AUTH_PASSWORD_VALIDATORS = []
+PASSWORD_RESET_TIMEOUT = 3600
+EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+PUBLIC_ORIGIN = "http://127.0.0.1:8000"
+REQUIRE_ACCOUNT_EMAIL = False
+ALLOW_SAMPLE_DATA = True
 
 LANGUAGE_CODE = "zh-hans"
 TIME_ZONE = os.getenv("TIME_ZONE", "Asia/Shanghai")
@@ -74,6 +79,12 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
+SERVER_STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
+if os.getenv("TRL_BUILD_STATIC") == "1":
+    STORAGES = SERVER_STORAGES
 
 MEDIA_URL = "media/"
 MEDIA_ROOT = Path(os.getenv("TRL_MEDIA_ROOT", BASE_DIR / "media"))

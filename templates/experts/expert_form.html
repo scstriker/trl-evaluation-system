@@ -7,7 +7,7 @@
   <div class="page-head">
     <div>
       <h1>{% if profile %}编辑专家档案：{{ profile.name }}{% else %}新增专家{% endif %}</h1>
-      <div class="sub">{% if profile %}登录账号 {{ profile.user.username }}。修改会记入审计日志。{% else %}保存后开通专家登录账号，初始密码 Trl@2026，专家会收到一条站内私信。{% endif %}</div>
+      <div class="sub">{% if profile %}登录账号 {{ profile.user.username }}{% elif require_email %}保存后，专家将收到设置密码的邮件。{% else %}保存后将显示登录账号和初始密码。{% endif %}</div>
     </div>
     <div class="actions"><a class="btn ghost sm" href="{% if profile %}{% url 'experts:expert_detail' profile.pk %}{% else %}{% url 'experts:expert_list' %}{% endif %}">← 返回</a></div>
   </div>
@@ -46,7 +46,7 @@
       <div class="card-body grid-2">
         {% for field in form %}{% if field.name in "phone email website" %}
         <div class="field">
-          <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          <label class="field-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} *{% endif %}</label>
           {{ field }}
           {% if field.errors %}<div class="error">{{ field.errors|join:"；" }}</div>{% endif %}
         </div>

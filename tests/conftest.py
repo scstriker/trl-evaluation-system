@@ -1,22 +1,24 @@
-import tempfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 from django.contrib.auth.models import User
 from django.core.management import call_command
+from django.test import override_settings
 
 from apps.accounts.forms import credit_code_check_char
 from apps.accounts.models import EnterpriseProfile
-from apps.rules.models import RuleItem
-from apps.rules.systems import MRL
 
 
 @pytest.fixture(autouse=True)
 def _sandbox_media(settings):
-    settings.MEDIA_ROOT = tempfile.mkdtemp(prefix="trl-test-media-")
     # 页面访问时的期限检查默认关闭，由 test_deadlines 单独验证
     settings.DEADLINE_CHECK_ENABLED = False
     # 生成报告时默认不调用 Word 转 PDF（慢），由 test_report_template 单独验证
     settings.REPORT_PDF_CONVERTER = "none"
+    with TemporaryDirectory(prefix="trl-test-", ignore_cleanup_errors=True) as directory:
+        settings.MEDIA_ROOT = Path(directory) / "media"
+        yield Path(directory)
 
 
 @pytest.fixture
@@ -32,13 +34,18 @@ def specialty_other(db):
 
 
 @pytest.fixture
-def mrl_rules(rules):
+def mrl_rules(rules, _sandbox_media):
     """仅用于测试的制造成熟度细则（正式细则由评价机构提供后导入）。"""
-    for level in range(1, 11):
-        for seq in (1, 2):
-            RuleItem.objects.create(
-                system=MRL, level=level, track=RuleItem.TRACK_GENERAL, seq=seq, name=f"测试条件 {level}-{seq}", evidence="测试材料"
-            )
+    seed = _sandbox_media / "data" / "seed" / "mrl_rules_seed.csv"
+    seed.parent.mkdir(parents=True)
+    lines = ["row_type,level,track,seq,name,evidence,desc"]
+    lines.extend(
+        f"item,{level},,{seq},测试条件 {level}-{seq},测试材料,"
+        for level in range(1, 11) for seq in (1, 2)
+    )
+    seed.write_text("\n".join(lines), encoding="utf-8-sig")
+    with override_settings(BASE_DIR=_sandbox_media):
+        call_command("import_rules", verbosity=0)
 
 
 def make_enterprise(username, company, index, status=EnterpriseProfile.STATUS_ACTIVE):

@@ -12,6 +12,7 @@ urlpatterns = [
     path("projects/<uuid:project_id>/request/", views.request_export, name="request_export"),
     path("requests/<uuid:request_id>/approve/", views.approve_request, name="approve_request"),
     path("requests/<uuid:request_id>/reject/", views.reject_request, name="reject_request"),
+    path("<uuid:report_id>/preview/", views.preview_version, name="preview_version"),
     path("<uuid:report_id>/download/", views.download_report, name="download_report"),
     path("<uuid:report_id>/wbst/download/", views.download_report_wbst, name="download_report_wbst"),
     path("<uuid:report_id>/overview/download/", views.download_report_overview, name="download_report_overview"),

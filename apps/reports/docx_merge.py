@@ -8,9 +8,12 @@ import tempfile
 from io import BytesIO
 from pathlib import Path
 
+from django.core.exceptions import ValidationError
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.parts.image import ImagePart
 from docx.text.paragraph import Paragraph
 
 logger = logging.getLogger(__name__)
@@ -374,8 +377,24 @@ def append_enterprise_part(base_bytes: bytes, part_bytes: bytes, *, use_word_com
     return buffer.getvalue()
 
 
+def _remove_empty_section_before_contents(document):
+    paragraphs = document.paragraphs
+    section_start = 0
+    for index, paragraph in enumerate(paragraphs[:-1]):
+        if paragraph._p.find(".//" + qn("w:sectPr")) is None:
+            continue
+        if "".join(paragraphs[index + 1].text.split()) == "目录":
+            section = paragraphs[section_start:index + 1]
+            if not any(p.text.strip() or p._p.find(".//" + qn("w:drawing")) is not None for p in section):
+                for empty in section:
+                    empty._p.getparent().remove(empty._p)
+            return
+        section_start = index + 1
+
+
 def trim_template_front_matter(document):
     """删除已渲染模板中从「1 概况」起的正文，保留封面与扉页，供插入企业 Word。"""
+    _remove_empty_section_before_contents(document)
     body = document.element.body
     children = list(body)
     start = None
@@ -399,42 +418,24 @@ def trim_template_front_matter(document):
         body.remove(child)
 
 
-_REL_ID_ATTRS = (qn("r:embed"), qn("r:id"))
+_REL_ID_ATTRS = (qn("r:embed"), qn("r:id"), qn("r:link"))
 
 
-def _collect_embed_ids(element, ids):
-    for attr in _REL_ID_ATTRS:
-        value = element.get(attr)
-        if value:
-            ids.add(value)
-    for child in element:
-        _collect_embed_ids(child, ids)
+def _copy_relationship(target, source, r_id):
+    rel = source.rels.get(r_id)
+    if rel is None:
+        raise ValidationError(f"企业报告材料缺少文档关系 {r_id}，请检查插图和链接后重新上传。")
+    if rel.is_external:
+        return target.relate_to(rel.target_ref, rel.reltype, is_external=True)
 
-
-def _remap_embed_ids(element, id_map):
-    for attr in _REL_ID_ATTRS:
-        old = element.get(attr)
-        if old and old in id_map:
-            element.set(attr, id_map[old])
-    for child in element:
-        _remap_embed_ids(child, id_map)
-
-
-def _part_rel_map(target_doc, source_doc, needed_ids):
-    """将 source 中被引用的部件关系复制到 target，避免 rId 与目标壳层错配。"""
-    mapping = {}
-    for r_id in needed_ids:
-        rel = source_doc.part.rels.get(r_id)
-        if rel is None:
-            continue
-        try:
-            if rel.is_external:
-                mapping[r_id] = target_doc.part.relate_to(rel.target_ref, rel.reltype, is_external=True)
-            else:
-                mapping[r_id] = target_doc.part.relate_to(rel.target_part, rel.reltype)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("复制 Word 关系 %s 失败：%s", r_id, exc)
-    return mapping
+    part = rel.target_part
+    if rel.reltype == RT.IMAGE:
+        # Word 的 SVG 等图片可能无法由 python-docx 解码，直接复制原始部件。
+        package = target.package
+        name = package.next_partname("/word/media/image%d." + part.partname.ext)
+        part = ImagePart(name, part.content_type, part.blob)
+        package.image_parts.append(part)
+    return target.relate_to(part, rel.reltype)
 
 
 def _trailing_sect_pr(source_doc):
@@ -479,6 +480,8 @@ def _append_body_elements(
             insert_at += 1
     started = skip_before_heading is None
     to_insert = []
+    # 同一份源文件中的多个段落可重复引用同一张图。
+    relationships = {}
     for child in list(source_doc.element.body):
         if child.tag == qn("w:sectPr"):
             continue
@@ -491,9 +494,22 @@ def _append_body_elements(
         if not started:
             continue
         clone = copy.deepcopy(child)
-        needed = set()
-        _collect_embed_ids(clone, needed)
-        _remap_embed_ids(clone, _part_rel_map(target_doc, source_doc, needed))
+        for section in clone.iter(qn("w:sectPr")):
+            for tag in ("w:headerReference", "w:footerReference"):
+                for reference in section.findall(qn(tag)):
+                    section.remove(reference)
+        for node in clone.iter():
+            for attr in _REL_ID_ATTRS:
+                r_id = node.get(attr)
+                if r_id:
+                    if r_id not in relationships:
+                        relationships[r_id] = _copy_relationship(target_doc.part, source_doc.part, r_id)
+                    node.set(attr, relationships[r_id])
+        if sect is not None:
+            for section in clone.iter(qn("w:sectPr")):
+                for tag in ("w:footerReference", "w:headerReference"):
+                    for reference in reversed(sect.findall(qn(tag))):
+                        section.insert(0, copy.deepcopy(reference))
         to_insert.append(clone)
     for clone in to_insert:
         body.insert(insert_at, clone)
@@ -546,7 +562,7 @@ def _body_section_start_index(doc) -> int:
         p_pr = paragraph._p.pPr
         if p_pr is not None and p_pr.sectPr is not None:
             sec_idx += 1
-        if paragraph.text.strip() in ("1 概况", "1  概况") or paragraph.text.strip().startswith("1 概况"):
+        if re.fullmatch(r"1\s+概况", paragraph.text.strip()):
             return sec_idx
     return min(1, len(doc.sections))
 

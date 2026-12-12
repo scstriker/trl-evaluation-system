@@ -18,7 +18,7 @@ CATEGORIES = {
 class Notification(models.Model):
     """站内私信：系统在流程节点上发给管理员、企业、专家的消息。
 
-    email_pending 标记“邮件预留节点”：接入邮件服务后只对这些消息发邮件，本系统暂不实际发送。
+    email_pending 由后台任务在邮件投递成功后清除。
     """
 
     CHANNEL_SITE = "site"
@@ -39,7 +39,10 @@ class Notification(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
-        indexes = [models.Index(fields=["recipient", "read_at"], name="notif_recipient_read")]
+        indexes = [
+            models.Index(fields=["recipient", "read_at"], name="notif_recipient_read"),
+            models.Index(fields=["id"], condition=models.Q(email_pending=True), name="notif_pending_mail"),
+        ]
 
     def __str__(self):
         return self.title

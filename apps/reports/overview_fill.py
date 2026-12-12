@@ -154,20 +154,36 @@ def restore_team_section_from_front(docx_bytes: bytes, front: dict) -> bytes:
     """企业概况 Word 合并后，用系统登记的评价组成员重新填入表 2-1。"""
     doc = Document(BytesIO(docx_bytes))
     caption = None
+    changed = False
+    in_team_section = False
     for paragraph in _paragraphs(doc):
-        normalized = _text_of(paragraph).replace("\u3000", "").replace(" ", "")
+        text = _text_of(paragraph)
+        if text == PACKAGE_INSTRUCTION:
+            paragraph._p.getparent().remove(paragraph._p)
+            changed = True
+            continue
+        normalized = text.replace("\u3000", "").replace(" ", "")
+        if normalized == "2.3评价人员":
+            in_team_section = True
+        if normalized.startswith("2.4"):
+            in_team_section = False
+        if in_team_section and normalized == "表X[图/表名称]":
+            paragraph.text = "表 2-1 评价组成员"
+            caption = paragraph
+            break
         if "表2-1" in normalized and "评价组" in normalized:
             caption = paragraph
             break
-    if caption is None:
+    if caption is not None:
+        el = caption._p.getnext()
+        while el is not None and el.tag != qn("w:tbl"):
+            el = el.getnext()
+        if el is not None:
+            table = Table(el, caption._parent)
+            _fill_team_table(table, front.get("self_rows") or [], front.get("third_rows") or [])
+            changed = True
+    if not changed:
         return docx_bytes
-    el = caption._p.getnext()
-    while el is not None and el.tag != qn("w:tbl"):
-        el = el.getnext()
-    if el is None:
-        return docx_bytes
-    table = Table(el, caption._parent)
-    _fill_team_table(table, front.get("self_rows") or [], front.get("third_rows") or [])
     buf = BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -294,7 +310,8 @@ def ensure_enterprise_overview_template():
 
 def ensure_enterprise_package_template(*, use_word_com: bool = True) -> Path:
     """生成企业单文件填写模板：第 1～3 章 + 附录 A/B（高保真 Word COM 合并）。"""
-    ensure_enterprise_overview_template()
+    if not ENTERPRISE_OVERVIEW.is_file():
+        ensure_enterprise_overview_template()
     wbst_bytes = _wbst_source_path().read_bytes()
     support_bytes = _support_table_only_bytes()
 
@@ -362,8 +379,7 @@ def _add_table_after(paragraph, headers, rows):
 
 
 def fill_overview_bytes(data: dict) -> bytes:
-    path = ensure_enterprise_overview_template()
-    doc = Document(str(path))
+    doc = Document(ENTERPRISE_OVERVIEW)
     proto = _find(doc, "1.1.1 任务来源")
 
     sections = [

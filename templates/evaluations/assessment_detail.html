@@ -1,22 +1,30 @@
 {% extends "base.html" %}
-{% load ui %}
+{% load static ui %}
 {% block title %}{{ project.name }} · {{ sys.name }}评价{% endblock %}
-{% block header_title %}{{ sys.name }}评价{% endblock %}
-{% block body_attrs %}{% if reopen_item %}data-auto-modal="item-modal-{{ reopen_item }}"{% elif open_modal %}data-auto-modal="{{ open_modal }}"{% endif %}{% endblock %}
+{% block extra_head %}
+  {% if form_error %}<base href="{% url 'evaluations:assessment_detail' project.id sys.code %}">{% endif %}
+  <link rel="stylesheet" href="{% static 'css/assessment-workspace.css' %}">
+  <script src="{% static 'js/assessment-workspace.js' %}" defer></script>
+{% endblock %}
+{% block body_attrs %}{% if open_modal %}data-auto-modal="{{ open_modal }}"{% endif %}{% endblock %}
 
 {% block content %}
-<div class="page page-wide">
+<div class="page page-wide assessment-page">
   {% include "evaluations/_project_head.html" with tab=sys.code %}
 
-  {# ================= 概况（首屏进度） ================= #}
-  <div class="kpi-row page-section">
-    <div class="kpi"><span class="l">目标等级</span><span class="v">{{ sys.abbr }} {{ assessment.target_level }}</span>
-      <span class="d">{% if pending_target %}<span class="tag warning">调整审核中 → {{ sys.abbr }} {{ pending_target.to_level }}</span>
-        {% elif is_owner %}<button class="btn ghost sm kpi-action" type="button" data-modal-open="target-modal">申请调整目标等级…</button>
-        {% else %}{{ sys.standard }}{% endif %}</span></div>
-    <div class="kpi"><span class="l">已审核通过</span><span class="v">{% if achieved %}{{ sys.abbr }} {{ achieved }}{% else %}—{% endif %}</span><span class="d">自第 1 级起连续通过的最高级别</span></div>
-    <div class="kpi"><span class="l">自评进度（目标级内）</span><span class="v">{{ scope.completed }}<small>/ {{ scope.total }} 条</small></span><span class="d">未填写 {{ scope.unevaluated }} 条</span></div>
-    <div class="kpi"><span class="l">满足 / 不满足 / 不适用</span><span class="v">{{ scope.satisfied }} / {{ scope.not_satisfied }} / {{ scope.not_applicable }}</span><span class="d">不满足、不适用需说明理由</span></div>
+  <div class="kpi-row assessment-summary">
+    <span>目标等级 <strong>{{ sys.abbr }} {{ assessment.target_level }}</strong>
+      {% if pending_target %}<span class="step-warning">调整审核中 → {{ sys.abbr }} {{ pending_target.to_level }}</span>
+      {% elif is_owner %}<button class="btn ghost sm" type="button" data-modal-open="target-modal">申请调整</button>{% endif %}
+    </span>
+    <span>已通过 <strong>{% if achieved %}{{ sys.abbr }} {{ achieved }}{% else %}—{% endif %}</strong></span>
+    <span>自评进度 <strong>{{ scope.completed }}/{{ scope.total }}</strong></span>
+    {% if is_owner and submit_plan %}
+    <button class="btn primary sm" type="button" data-modal-open="submit-modal">提交审核</button>
+    {% endif %}
+    {% if is_admin and returnable and not submitted_levels %}
+    <button class="btn secondary sm" type="button" data-modal-open="return-modal">退回修改</button>
+    {% endif %}
   </div>
   {% if is_owner and submitted_levels and assessment.status == 'in_progress' %}
   <p class="small muted">第 {{ submitted_text }} 级已提交，等待评价机构审核；审核期间这些级别不能修改。</p>
@@ -44,7 +52,6 @@
       <li><a href="?level={{ g.first }}">第 {{ g.levels_text }} 级</a>：{{ g.review.comment }} <span class="small muted">（{{ g.review.reviewed_by|who }} · {{ g.review.reviewed_at|date:"Y-m-d H:i" }}）</span></li>
       {% endfor %}
     </ul>
-    <div class="small">条目上标有“审核意见”的，请逐条对照修改。</div>
   </div>
   {% endif %}
   {% if is_owner and last_target and last_target.status == 'rejected' %}
@@ -90,7 +97,7 @@
       {% if expert_round %}
       <p class="mt-0">已提交的级别正在进行第 {{ expert_round.number }} 轮专家评审（{{ expert_round.get_status_display }}），终审后系统按结果审核通过或退回，此期间不能直接通过或退回。<a href="{% url 'reviews:round_detail' expert_round.id %}">前往评审管理 →</a></p>
       {% else %}
-      <p class="mt-0">企业已提交，请决定审核方式：<strong>自行审核</strong>时逐级核查自评结论、满足情况说明与佐证材料后通过或退回；也可以<strong>指派专家评审</strong>，由 3 位领域专家逐条评审后终审。系统不做自动达标判断。</p>
+      <p class="mt-0">可按级审核，也可交由三位专家评审后终审。</p>
       {% endif %}
       {% if review_attention.not_satisfied or review_attention.no_evidence %}
       <div class="attention">
@@ -129,76 +136,53 @@
   </div>
   {% endif %}
 
-  <div class="card page-section">
-    <div class="card-head">
-      <h2>{{ sys.abbr }} 1~{{ sys.max_level }} 逐级进度</h2>
-      <div class="flex">
-        <span class="small muted">点击等级查看条目</span>
-        {% if is_owner and submit_plan %}
-        <button class="btn {% if default_submit %}primary{% else %}secondary{% endif %} sm" type="button" data-modal-open="submit-modal">
-          <svg class="icon sm" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg> 提交审核…
-        </button>
-        {% endif %}
-        {% if is_admin and returnable and not submitted_levels %}
-        <button class="btn secondary sm" type="button" data-modal-open="return-modal">退回修改…</button>
-        {% endif %}
-      </div>
-    </div>
-    <div class="card-body">
-      <div class="level-ladder" style="--levels:{{ sys.max_level }}" role="tablist" aria-label="{{ sys.abbr }} 等级">
-        {% for s in states %}
-        {% if s.state == 'out_of_scope' %}
-        <span class="lv-step out h{{ s.level }}" title="第 {{ s.level }} 级超出目标等级，无需填写">
-          <span class="lvl">{{ s.level }}</span><span class="st">超出目标</span>
-        </span>
-        {% else %}
-        <a class="lv-step {{ s.state }} h{{ s.level }} {% if s.level == view_level %}viewing{% endif %}" href="?level={{ s.level }}" role="tab"
-           {% if s.level == view_level %}aria-current="true"{% endif %} title="第 {{ s.level }} 级：{{ s.label }}，已填写 {{ s.completed }}/{{ s.total }}">
-          {% if s.is_target %}<span class="target-mark">目标</span>{% endif %}
-          <span class="lvl">{{ s.level }}</span>
-          <span class="st">{% if s.state == 'draft' or s.state == 'returned' %}{{ s.label }} {{ s.completed }}/{{ s.total }}{% else %}{{ s.label }}{% endif %}</span>
-        </a>
-        {% endif %}
-        {% endfor %}
-      </div>
-      <div class="ladder-legend small muted">
-        <span><i class="sw passed"></i>已通过</span><span><i class="sw submitted"></i>已提交待审核 / 专家评审中</span><span><i class="sw returned"></i>已退回</span><span><i class="sw ready"></i>填写中 / 待提交</span><span><i class="sw out"></i>超出目标等级</span>
-      </div>
-    </div>
-  </div>
+  <nav class="assessment-levels" id="level-progress" aria-label="{{ sys.abbr }} 逐级进度">
+    {% for state in states %}
+    {% if state.state != 'out_of_scope' %}
+    <a href="?level={{ state.level }}#level-progress" class="level-link level-{{ state.state }}"
+       {% if state.level == view_level %}aria-current="page"{% endif %}>
+      <strong>{{ sys.abbr }} {{ state.level }}</strong>
+      <span>{{ state.label }}{% if state.state == 'draft' %} {{ state.completed }}/{{ state.total }}{% endif %}</span>
+    </a>
+    {% endif %}
+    {% endfor %}
+  </nav>
 
-  <div class="level-banner page-section">
-    <div>
-      <div class="def">第 {{ view_level }} 级 · {{ level_def.name|default:"" }}</div>
-      <div class="meta">
-        本级细则 {{ current_state.total }} 条：满足 {{ current_state.satisfied }} · 不满足 {{ current_state.not_satisfied }} · 不适用 {{ current_state.not_applicable }} · 未填写 {{ current_state.unevaluated }}
-      </div>
-      {% if level_def.desc %}<div class="meta">{{ level_def.desc }}</div>{% endif %}
-    </div>
-    <div class="flex">
-      {% if current_state.state == 'passed' %}<span class="tag success">已审核通过 · 内容冻结</span>
-      {% elif current_state.state == 'submitted' %}<span class="tag info">已提交 · 等待审核</span>
-      {% elif current_state.state == 'returned' %}<span class="tag warning">已退回 · 请修改</span>
-      {% elif current_state.state == 'expert_review' %}<span class="tag info">专家评审中 · 内容冻结</span>
-      {% elif current_state.state == 'ready' %}<span class="tag info">已填写完整 · 待提交</span>
-      {% else %}<span class="tag neutral">填写中</span>{% endif %}
-    </div>
+  <div class="assessment-level-title">
+    <h2>{{ level_def.name|default:sys.name }}</h2>
+    {% if level_def.desc %}<p>{{ level_def.desc }}</p>{% endif %}
+    <span>{{ current_state.completed }}/{{ current_state.total }} 条已填写</span>
   </div>
-  {% if current_state.state == 'returned' and current_state.review.comment %}
-  <div class="alert warning" style="margin-top:12px"><strong>本级审核意见：</strong>{{ current_state.review.comment }}</div>
+  {% if current_state.state == 'returned' and current_state.review.comment and not show_returned_alert and expert_panel.round.status != 'rectifying' %}
+  <div class="alert warning"><strong>本级审核意见</strong> {{ current_state.review.comment }}</div>
   {% endif %}
 
-  {% for group in groups %}
-  <div class="item-group-title">{{ group.title }}</div>
-  {% for item in group.items %}{% include "evaluations/_item_row.html" with item_editable=item.can_edit %}{% endfor %}
-  {% empty %}
-  <div class="empty-state"><div class="big">本级没有适用的细则条目</div></div>
-  {% endfor %}
+  {% if item %}
+  <div class="assessment-workspace {% if show_detail and not request.GET.list %}show-detail{% endif %}"
+       data-level="{{ view_level }}" data-item="{{ item.id }}" data-account="{{ request.user.pk }}">
+    <nav class="assessment-items" id="item-list" aria-label="第 {{ view_level }} 级细则">
+      {% for group in groups %}
+      <h3>{{ group.title }} <span>{{ group.items|length }} 条</span></h3>
+      {% for entry in group.items %}
+      <a href="?level={{ view_level }}&amp;item={{ entry.id }}#assessment-entry"
+         class="item-link" {% if item.pk == entry.pk %}aria-current="page"{% endif %}>
+        <span class="item-name">{{ entry.name }}</span>
+        <span class="item-result result-{{ entry.result }}">{{ entry.get_result_display }}</span>
+        {% if entry.expert_feedback %}<span class="step-warning">{% if entry.can_edit %}需整改{% else %}终审意见{% endif %}</span>
+        {% elif entry.has_comment %}<span class="step-warning">审核意见</span>{% endif %}
+      </a>
+      {% endfor %}
+      {% endfor %}
+    </nav>
+    {% include "evaluations/_item_detail.html" %}
+  </div>
+  {% else %}
+  <div class="empty-state">本级没有适用的细则条目</div>
+  {% endif %}
 </div>
 {% endblock %}
 
 {% block modals %}
-  {% for group in groups %}{% for item in group.items %}{% include "evaluations/_item_modal.html" with item_editable=item.can_edit %}{% endfor %}{% endfor %}
 
   {# ---- 企业：提交审核 ---- #}
   {% if is_owner and submit_plan %}
@@ -376,7 +360,7 @@
           <div class="field">
             <label class="field-label" for="return-comment">审核意见 *（企业可见）</label>
             <textarea class="input" id="return-comment" name="comment" rows="4" required placeholder="说明需要修改的内容，例如：第 3 级第 2 条缺少第三方检测报告，请补充后重新提交。"></textarea>
-            <div class="hint">针对具体条目的意见，可在条目弹窗中填写“逐条审核意见”，企业会在对应条目看到。</div>
+            <div class="hint">具体条目的修改要求可在该条目的“逐条审核意见”中填写。</div>
           </div>
         </div>
         <div class="modal-foot">
