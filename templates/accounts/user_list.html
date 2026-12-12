@@ -87,6 +87,7 @@
           <tr><th>企业全称</th><td>{{ p.company_name }}</td></tr>
           <tr><th>信用代码</th><td class="mono">{{ p.credit_code }}</td></tr>
           <tr><th>联系人</th><td>{{ p.contact_name }}（{{ p.phone }}）</td></tr>
+          <tr><th>联系邮箱</th><td>{{ p.user.email|default:"未登记" }}</td></tr>
         </tbody></table>
         <p class="small muted mb-0" style="margin-top:12px">通过后该企业即可登录，只能看到自己申报的项目。</p>
       </div>

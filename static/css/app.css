@@ -31,7 +31,8 @@ a:hover { text-decoration: underline; }
 }
 .app-header .brand img { height: 30px; width: auto; display: block; }
 .app-header .title { flex: 0 0 auto; display: flex; align-items: center; padding: 0 20px; font-size: 17px; font-weight: 700; white-space: nowrap; }
-.app-header nav { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 12px; overflow-x: auto; }
+.app-header nav { flex: 1; display: flex; align-items: center; gap: 4px; padding: 0 12px; overflow-x: auto; }
+.app-header nav a:first-child { margin-left: auto; }
 .app-header nav a {
   color: var(--on-gradient); font-size: 14px; font-weight: 600;
   padding: 6px 10px; border-bottom: 2px solid transparent; white-space: nowrap;
@@ -49,6 +50,11 @@ a:hover { text-decoration: underline; }
   font-size: 10px; line-height: 14px; font-weight: 600; opacity: .85;
 }
 @media (max-width: 1480px) { .app-header .title { display: none; } }
+@media (max-width: 1380px) {
+  .app-header .brand { font-size: 14px; letter-spacing: normal; padding-left: 14px; }
+  .app-header .user-zone .who { max-width: 155px; }
+  .app-header nav a { padding-inline: 6px; }
+}
 .header-rule { height: 2px; background: var(--brand-sky); }
 
 /* ---------- 布局 ---------- */
@@ -507,34 +513,34 @@ a.lv-step.passed:hover { background: var(--brand-navy-deep); }
 .audit-history { border: 1px solid var(--border); background: var(--surface-sunken); padding: var(--space-3) var(--space-4); font-size: 12px; color: var(--ink-muted); display: grid; gap: 6px; max-height: 180px; overflow-y: auto; }
 
 /* ---------- 登录页 ---------- */
-.login-shell { min-height: 100vh; display: flex; }
+.login-shell { min-height: 100vh; min-height: 100svh; display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
 .login-brand {
-  flex: 1.1; background: linear-gradient(135deg, var(--gradient-start), var(--gradient-end));
-  color: var(--on-gradient); display: flex; flex-direction: column; justify-content: center;
-  padding: var(--space-8); position: relative; overflow: hidden;
-  clip-path: polygon(0 0, 100% 0, calc(100% - 72px) 100%, 0 100%);
+  color: white; background: #122635 url("../img/metrology-lab.webp") center center / cover no-repeat;
+  padding: clamp(28px, 5vw, 80px); position: relative;
 }
-.login-brand .mark { background: var(--surface); display: inline-flex; align-items: center; gap: 12px; padding: 10px 28px 10px 16px; color: var(--brand-navy); font-weight: 700; letter-spacing: .1em; clip-path: polygon(0 0, 100% 0, calc(100% - 18px) 100%, 0 100%); width: fit-content; margin-bottom: var(--space-6); }
-.login-brand .mark img { height: 34px; }
-.login-brand h1 { font-family: var(--font-display); font-size: 38px; line-height: 52px; margin: 0 0 var(--space-4); letter-spacing: .04em; }
-.login-brand .sub { font-size: 15px; opacity: .88; line-height: 26px; max-width: 460px; }
-.login-brand .rule-deco { position: absolute; right: 40px; bottom: 40px; width: 180px; height: 2px; background: var(--brand-sky); }
-.login-form-zone { flex: 1; display: flex; align-items: center; justify-content: center; padding: var(--space-6); background: var(--surface); }
-.login-card { width: 100%; max-width: 400px; }
-.login-card h2 { font-size: 22px; margin: 0 0 6px; }
-.login-card .sub { color: var(--ink-muted); font-size: 13px; margin-bottom: var(--space-5); }
+.login-brand .mark { display: flex; align-items: center; gap: 12px; width: fit-content; color: white; font-weight: 600; font-size: clamp(14px, 1.15vw, 20px); letter-spacing: .05em; }
+.login-brand .mark img { width: 50px; height: 38px; object-fit: contain; background: white; padding: 4px; }
+.login-brand h1 { font-family: var(--font-display); font-size: clamp(32px, 3.3vw, 60px); line-height: 1.32; margin: clamp(36px, 7vh, 74px) 0 0; letter-spacing: .025em; color: white; text-shadow: 0 1px 6px #101e28; }
+.login-form-zone { display: grid; align-items: center; justify-items: center; min-width: 0; padding: clamp(28px, 5vw, 80px); background: var(--surface); }
+.login-card { width: 100%; max-width: 385px; }
+.login-card h2 { font-size: 32px; color: var(--brand-navy-deep); line-height: 1.35; margin: 0 0 30px; }
+.login-card .sub { color: var(--ink-muted); font-size: 14px; margin: -12px 0 var(--space-5); }
 .login-card.wide { max-width: 460px; }
-.login-card .alert { margin-bottom: var(--space-4); }
-.auth-switch { margin-top: var(--space-4); display: grid; gap: 8px; font-size: 13px; color: var(--ink-muted); }
-.register-form { gap: 14px; }
+.login-card .alert { margin: 0 0 var(--space-4); }
+.login-card .input, .login-card .btn:not(.sm) { min-height: 44px; }
+.login-card .form-grid { gap: 20px; }
+.auth-switch { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--border); display: grid; gap: 8px; font-size: 13px; color: var(--ink-muted); }
+.password-label { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
+.login-card .register-form { gap: 14px; }
+@media (min-width: 1100px), (min-width: 600px) and (max-width: 900px) {
+  .login-card .register-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .register-form .field:has(.captcha-row), .register-form > button { grid-column: 1 / -1; }
+  .register-form .input { font-size: 13px; }
+}
 .req { color: var(--ink-muted); font-weight: 400; }
 .captcha-row { display: flex; gap: 10px; align-items: center; }
 .captcha-row .input { flex: 1; min-width: 0; }
 .captcha-img { border: 1px solid var(--border); cursor: pointer; flex: 0 0 auto; display: block; }
-.login-brand .brand-steps { list-style: none; margin: var(--space-6) 0 0; padding: 0; display: grid; gap: 10px; max-width: 460px; }
-.login-brand .brand-steps li { display: flex; gap: 12px; align-items: center; font-size: 14px; opacity: .92; }
-.login-brand .brand-steps span { font-weight: 700; color: var(--brand-sky); font-variant-numeric: tabular-nums; }
-
 /* ---------- 报告预览 ---------- */
 .report-sheet { background: var(--surface); border: 1px solid var(--border); padding: var(--space-7) var(--space-8); max-width: 900px; margin: 0 auto; }
 .report-sheet h1 { text-align: center; font-size: 30px; letter-spacing: .2em; margin: var(--space-6) 0 var(--space-3); font-family: var(--font-display); }
@@ -565,18 +571,36 @@ a.lv-step.passed:hover { background: var(--brand-navy-deep); }
 .print-note { display: none; border: 1px solid var(--border-strong); padding: var(--space-5); font-size: 16px; line-height: 26px; text-align: center; }
 
 /* ---------- 响应式 ---------- */
-@media (max-width: 900px) {
+@media (max-width: 1170px) {
   .app-header { height: auto; flex-wrap: wrap; }
-  .app-header .brand { flex: 1; min-width: 0; }
+  .app-header .brand { flex: 1; min-width: 0; min-height: 48px; }
   .app-header .brand span { overflow: hidden; text-overflow: ellipsis; }
   .app-header .title { display: none; }
   .app-header nav { flex: 1 0 100%; order: 3; justify-content: flex-start; padding: 0 8px 6px; }
-  .app-header .user-zone { padding: 0 12px; }
+  .app-header nav a:first-child { margin-left: 0; }
+  .app-header .user-zone { padding: 0 12px; min-width: 0; max-width: calc(100% - 90px); }
+}
+@media (max-width: 760px) {
+  .app-header .brand span { display: none; }
+  .app-header .brand { flex: 0 0 86px; padding: 0 12px; }
+  .app-header .brand img { max-width: 48px; object-fit: contain; }
+  .app-header .user-zone { flex: 1; gap: 6px; justify-content: end; padding: 0 8px; }
+  .app-header .user-zone .who { min-width: 0; }
+  .app-header .user-zone .zone-tab { padding-inline: 5px; }
+  .app-header .user-zone .btn { padding-inline: 6px; }
+}
+@media (max-width: 900px) {
   .level-ladder { grid-template-columns: repeat(var(--levels, 9), minmax(64px, 1fr)); overflow-x: auto; padding-bottom: 8px; }
   .choice-grid.cols-10 { grid-template-columns: repeat(5, 1fr); }
   .report-type-tabs { grid-template-columns: 1fr; }
-  .login-shell { flex-direction: column; }
-  .login-brand { clip-path: polygon(0 0, 100% 0, 100% calc(100% - 40px), 0 100%); padding: var(--space-6); }
+  .login-shell { display: flex; flex-direction: column; background: var(--surface); }
+  .login-brand { background: var(--surface); color: var(--brand-navy-deep); padding: 22px 24px 18px; border-bottom: 1px solid var(--border); }
+  .login-brand .mark { color: var(--brand-navy); font-size: 13px; gap: 8px; }
+  .login-brand .mark img { width: 35px; height: 26px; padding: 1px; }
+  .login-brand h1 { font-size: 20px; margin: 14px 0 0; color: var(--ink); text-shadow: none; }
+  .login-brand h1 br { display: none; }
+  .login-form-zone { padding: 32px 24px; }
+  .login-card h2 { font-size: 26px; margin-bottom: 24px; }
   .choice-grid.cols-9 { grid-template-columns: repeat(3, 1fr); }
   .check-row { flex-wrap: wrap; }
   .report-sheet { padding: var(--space-5); }

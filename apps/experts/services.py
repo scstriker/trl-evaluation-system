@@ -4,6 +4,7 @@ import re
 import secrets
 import string
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -122,18 +123,27 @@ def create_expert(data, actor, username="", password=None, is_sample=False):
     _validate_username(username)
     if password is None:
         password = INITIAL_PASSWORD if is_sample else generate_initial_password()
-    user = User.objects.create_user(username=username, password=password, first_name=data["name"])
+    if settings.REQUIRE_ACCOUNT_EMAIL and not data.get("email"):
+        raise ValidationError("请填写专家邮箱，以接收评审邀请。")
+    user = User.objects.create_user(
+        username=username, password=password, first_name=data["name"], email=data.get("email", "")
+    )
     profile = ExpertProfile(user=user, is_sample=is_sample, **{key: data[key] for key in PROFILE_FIELDS if key in data})
     profile.full_clean(exclude=["user"])
     profile.save()
     _log(actor, "expert.create", profile, after={"username": username, "specialty": profile.specialty.name})
+    setup_email = settings.REQUIRE_ACCOUNT_EMAIL and not is_sample
     notify(
         user,
         "expert.create",
         "评审专家账号已开通，请核对个人档案",
-        body=f"评价机构已为你开通评审专家账号（{username}）。收到评审任务时会在这里通知你。",
-        link=reverse("experts:expert_detail", args=[profile.pk]),
+        body=(
+            f"登录账号为 {username}。请通过下方链接输入本邮箱地址，设置登录密码。"
+            if setup_email else f"评价机构已开通评审专家账号（{username}）。"
+        ),
+        link=reverse("accounts:password_reset") if setup_email else reverse("experts:expert_detail", args=[profile.pk]),
         category=CATEGORY_TASK,
+        email=setup_email,
     )
     profile.initial_password = password
     return profile
@@ -146,9 +156,14 @@ def update_expert(profile, data, actor, is_active=None):
     for key in PROFILE_FIELDS:
         if key in data:
             setattr(profile, key, data[key])
+    if settings.REQUIRE_ACCOUNT_EMAIL and not profile.email:
+        raise ValidationError("请填写专家邮箱，以接收评审邀请。")
     profile.full_clean(exclude=["user"])
     profile.save()
     user_fields = []
+    if profile.user.email != profile.email:
+        profile.user.email = profile.email
+        user_fields.append("email")
     if profile.user.first_name != profile.name:
         profile.user.first_name = profile.name
         user_fields.append("first_name")
@@ -215,6 +230,8 @@ def import_experts(file, actor):
                 data = _row_to_data(row)
                 existing = ExpertProfile.objects.filter(name=data["name"], organization=data["organization"]).first()
                 if existing:
+                    if "email" not in row:
+                        data.pop("email", None)
                     update_expert(existing, data, actor)
                     updated += 1
                 else:

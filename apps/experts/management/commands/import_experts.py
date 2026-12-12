@@ -3,6 +3,7 @@
 表头与专家库页面“Excel 导入”一致；操作人记为管理员账号 admin（可用 --actor 指定）。
 """
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
@@ -27,7 +28,8 @@ class Command(BaseCommand):
         except (OSError, ValidationError) as exc:
             raise CommandError(str(exc)) from exc
         self.stdout.write(self.style.SUCCESS(f"新增 {created} 位，更新 {updated} 位"))
-        for username, password in new_passwords:
-            self.stdout.write(f"  {username}  初始密码 {password}")
+        if not settings.REQUIRE_ACCOUNT_EMAIL:
+            for username, password in new_passwords:
+                self.stdout.write(f"  {username}  初始密码 {password}")
         for line in errors:
             self.stdout.write(self.style.WARNING(line))

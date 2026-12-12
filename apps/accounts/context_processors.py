@@ -1,7 +1,8 @@
-from apps.accounts.permissions import display_name, is_admin, is_expert, role_label
+from django.db.models import Count, Exists, OuterRef, Q
+
+from apps.accounts.permissions import ISSUER_NAME, display_name, is_admin, is_expert, role_label
 
 SYSTEM_NAME = "技术就绪度与制造成熟度评价系统"
-ISSUER_NAME = "机械工业仪器仪表综合技术经济研究所"
 
 
 def current_role(request):
@@ -35,21 +36,17 @@ def current_role(request):
         ).count()
     if is_admin(user):
         from apps.accounts.models import EnterpriseProfile
-        from apps.evaluations.models import LevelReview, TargetChangeRequest
+        from apps.evaluations.models import Assessment, LevelReview, TargetChangeRequest
         from apps.reports.models import ReportRequest
 
         context["pending_users"] = EnterpriseProfile.objects.filter(status=EnterpriseProfile.STATUS_PENDING).count()
         # 待办 = 有已提交级别的评价 + 有待审核目标调整申请的评价（按评价计数，不重复；回收站中的项目不计）
-        pending = {}
-        for system, assessment_id in LevelReview.objects.filter(
-            status=LevelReview.STATUS_SUBMITTED, assessment__project__deleted_at__isnull=True
-        ).values_list("assessment__system", "assessment_id"):
-            pending.setdefault(system, set()).add(assessment_id)
-        for system, assessment_id in TargetChangeRequest.objects.filter(
-            status=TargetChangeRequest.STATUS_PENDING, assessment__project__deleted_at__isnull=True
-        ).values_list("assessment__system", "assessment_id"):
-            pending.setdefault(system, set()).add(assessment_id)
-        context["pending_reviews"] = {system: len(ids) for system, ids in pending.items()}
+        submitted = LevelReview.objects.filter(assessment_id=OuterRef("pk"), status=LevelReview.STATUS_SUBMITTED)
+        changes = TargetChangeRequest.objects.filter(assessment_id=OuterRef("pk"), status=TargetChangeRequest.STATUS_PENDING)
+        pending = Assessment.objects.filter(Exists(submitted) | Exists(changes), project__deleted_at__isnull=True)
+        context["pending_reviews"] = dict(
+            pending.order_by().values("system").annotate(total=Count("pk")).values_list("system", "total")
+        )
         context["pending_report_requests"] = ReportRequest.objects.filter(
             status=ReportRequest.STATUS_PENDING, project__deleted_at__isnull=True
         ).count()
@@ -63,17 +60,10 @@ def _review_todo():
 
     from apps.reviews.models import ExpertAssignment, ReviewRound
 
-    alive = {"assessment__project__deleted_at__isnull": True}
-    ids = set(
-        ReviewRound.objects.filter(
-            status__in=[ReviewRound.STATUS_ASSIGNING, ReviewRound.STATUS_RULING], **alive
-        ).values_list("id", flat=True)
+    overdue = ExpertAssignment.objects.filter(
+        round_id=OuterRef("pk"), status__in=ExpertAssignment.PENDING_STATUSES, due_at__lt=timezone.now()
     )
-    ids |= set(
-        ExpertAssignment.objects.filter(
-            status__in=ExpertAssignment.PENDING_STATUSES,
-            due_at__lt=timezone.now(),
-            round__assessment__project__deleted_at__isnull=True,
-        ).values_list("round_id", flat=True)
-    )
-    return len(ids)
+    return ReviewRound.objects.filter(
+        Q(status__in=[ReviewRound.STATUS_ASSIGNING, ReviewRound.STATUS_RULING]) | Exists(overdue),
+        assessment__project__deleted_at__isnull=True,
+    ).count()

@@ -19,6 +19,8 @@
           <tbody>
             <tr><th>用户名</th><td class="mono">{{ request.user.username }}</td></tr>
             <tr><th>账号类型</th><td>{{ current_role_label }}</td></tr>
+            {% if current_is_admin %}<tr><th>机构名称</th><td>{{ current_display_name }}</td></tr>{% endif %}
+            <tr><th>联系邮箱</th><td>{{ request.user.email|default:"未登记" }}</td></tr>
             {% if request.user.expert_profile %}
             <tr><th>姓名</th><td>{{ request.user.expert_profile.name }}</td></tr>
             <tr><th>工作单位</th><td>{{ request.user.expert_profile.organization }}</td></tr>

@@ -1,8 +1,9 @@
 import re
 
 from django import forms
+from django.conf import settings
 from django.contrib.auth import authenticate
-from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.auth.forms import AuthenticationForm, SetPasswordForm
 from django.contrib.auth.models import User
 
 from apps.accounts import captcha
@@ -78,11 +79,13 @@ class RegisterForm(forms.Form):
     company_name = forms.CharField(label="企业中文全称", max_length=255)
     credit_code = forms.CharField(label="统一社会信用代码", max_length=18)
     phone = forms.CharField(label="手机号码", max_length=11)
+    email = forms.EmailField(label="联系邮箱", max_length=254)
     captcha = forms.CharField(label="验证码", max_length=8)
 
     def __init__(self, *args, request=None, **kwargs):
         self.request = request
         super().__init__(*args, **kwargs)
+        self.fields["email"].required = settings.REQUIRE_ACCOUNT_EMAIL
 
     def clean_username(self):
         username = self.cleaned_data["username"].strip()
@@ -125,6 +128,13 @@ class RegisterForm(forms.Form):
         if not captcha.verify(self.request, cleaned.get("captcha")):
             self.add_error("captcha", "验证码不正确或已过期，请重新输入。")
         return cleaned
+
+
+class RecoveryPasswordForm(SetPasswordForm):
+    def clean_new_password1(self):
+        password = self.cleaned_data["new_password1"]
+        validate_password_strength(password)
+        return password
 
 
 class ResetPasswordForm(forms.Form):

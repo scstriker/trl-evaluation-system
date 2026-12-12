@@ -30,9 +30,9 @@ def _log(actor, action, profile, before=None, after=None):
 
 @transaction.atomic
 def register_enterprise(data):
-    user = User.objects.create_user(username=data["username"], password=data["password1"], is_active=False)
-    user.first_name = data["contact_name"]
-    user.save(update_fields=["first_name"])
+    user = User.objects.create_user(
+        username=data["username"], password=data["password1"], email=data.get("email", ""), is_active=False
+    )
     profile = EnterpriseProfile.objects.create(
         user=user,
         company_name=data["company_name"],
@@ -90,6 +90,7 @@ def change_status(profile, actor, action, reason=""):
             "账号已启用",
             body=f"「{profile.company_name}」的账号已由评价机构审核启用，可以申报评价项目。",
             link=reverse("evaluations:trl_list"),
+            email=bool(profile.user.email),
         )
     return profile
 
